@@ -1,0 +1,142 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-18T18:18:00+05:30",
+  "title": "Design System: Night Crew — Autonomous Overnight Remediation",
+  "extensions": {
+    "colorMeta": {
+      "brand-amber": {
+        "role": "primary",
+        "displayName": "Brand Amber",
+        "canonical": "oklch(0.76 0.145 65)",
+        "tonalRamp": [
+          "oklch(0.24 0.05 65)",
+          "oklch(0.36 0.08 65)",
+          "oklch(0.50 0.11 65)",
+          "oklch(0.64 0.13 65)",
+          "oklch(0.76 0.145 65)",
+          "oklch(0.84 0.11 65)",
+          "oklch(0.90 0.06 65)",
+          "oklch(0.96 0.02 65)"
+        ]
+      },
+      "signal-pass": {
+        "role": "secondary",
+        "displayName": "Sage Emerald",
+        "canonical": "oklch(0.70 0.135 155)",
+        "tonalRamp": [
+          "oklch(0.24 0.05 155)",
+          "oklch(0.34 0.08 155)",
+          "oklch(0.46 0.10 155)",
+          "oklch(0.58 0.12 155)",
+          "oklch(0.70 0.135 155)",
+          "oklch(0.80 0.10 155)",
+          "oklch(0.89 0.06 155)",
+          "oklch(0.95 0.02 155)"
+        ]
+      },
+      "signal-fail": {
+        "role": "secondary",
+        "displayName": "Terracotta Crimson",
+        "canonical": "oklch(0.63 0.175 25)",
+        "tonalRamp": [
+          "oklch(0.23 0.06 25)",
+          "oklch(0.33 0.09 25)",
+          "oklch(0.44 0.12 25)",
+          "oklch(0.54 0.15 25)",
+          "oklch(0.63 0.175 25)",
+          "oklch(0.74 0.13 25)",
+          "oklch(0.85 0.08 25)",
+          "oklch(0.94 0.03 25)"
+        ]
+      },
+      "canvas-obsidian": {
+        "role": "neutral",
+        "displayName": "Obsidian Ink",
+        "canonical": "oklch(0.13 0.008 260)",
+        "tonalRamp": [
+          "oklch(0.105 0.007 260)",
+          "oklch(0.13 0.008 260)",
+          "oklch(0.148 0.008 260)",
+          "oklch(0.168 0.009 260)",
+          "oklch(0.225 0.01 260)",
+          "oklch(0.255 0.01 260)",
+          "oklch(0.67 0.012 260)",
+          "oklch(0.95 0.006 85)"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "display": { "displayName": "Hero Display", "purpose": "Landing page hero headline." },
+      "headline": { "displayName": "Page Headline", "purpose": "Top-of-page titles." },
+      "title": { "displayName": "Panel Title", "purpose": "Section headers." },
+      "body": { "displayName": "Operational Body", "purpose": "Descriptions and summaries." },
+      "label": { "displayName": "Telemetry Mono", "purpose": "Rules, branches, timestamps." },
+      "caption": { "displayName": "Compact Telemetry", "purpose": "Log metadata and counters." },
+      "micro": { "displayName": "Micro Tag", "purpose": "Sidebar badge counters." }
+    },
+    "motion": [
+      { "name": "spring-nav-pill", "value": "spring(stiffness: 380, damping: 32, mass: 0.8)", "purpose": "Sidebar route transition indicator." },
+      { "name": "spring-stage-bar", "value": "spring(stiffness: 320, damping: 28)", "purpose": "Active pipeline stage top bar." },
+      { "name": "ease-route-enter", "value": "cubic-bezier(0.22, 1, 0.36, 1) · 160ms", "purpose": "Page transitions and crash alert entrance." }
+    ],
+    "breakpoints": [
+      { "name": "mobile", "value": "375px" },
+      { "name": "tablet", "value": "768px" },
+      { "name": "desktop", "value": "1024px" },
+      { "name": "wide", "value": "1440px" }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Action Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Primary amber CTA for opening Mission Control or starting a shift.",
+      "html": "<button class=\"ds-btn-amber\" type=\"button\">Open Mission Control</button>",
+      "css": ".ds-btn-amber { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 14px; border-radius: 6px; border: none; background: oklch(0.76 0.145 65); color: oklch(0.14 0.012 60); font-family: 'IBM Plex Sans', sans-serif; font-size: 12px; font-weight: 600; cursor: pointer; transition: opacity 150ms ease; } .ds-btn-amber:hover { opacity: 0.9; }"
+    },
+    {
+      "name": "Kill Switch Button",
+      "kind": "button",
+      "refersTo": "button-destructive",
+      "description": "Destructive action for testing mid-step worker termination.",
+      "html": "<button class=\"ds-btn-kill\" type=\"button\">Pull the Plug</button>",
+      "css": ".ds-btn-kill { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 14px; border-radius: 6px; border: none; background: oklch(0.63 0.175 25); color: oklch(0.95 0.006 85); font-family: 'IBM Plex Sans', sans-serif; font-size: 12px; font-weight: 600; cursor: pointer; }"
+    },
+    {
+      "name": "Pipeline Stage Cell",
+      "kind": "card",
+      "refersTo": "card-panel",
+      "description": "Hairline-divided stage column with top amber active marker.",
+      "html": "<div class=\"ds-stage-cell\"><div class=\"ds-stage-num\">03 · ACTIVE</div><div class=\"ds-stage-title\">Scope Planner</div></div>",
+      "css": ".ds-stage-cell { width: 200px; padding: 14px; border-top: 2px solid oklch(0.76 0.145 65); background: oklch(0.76 0.145 65 / 0.08); color: oklch(0.95 0.006 85); font-family: 'IBM Plex Sans', sans-serif; } .ds-stage-num { font-family: 'JetBrains Mono', monospace; font-size: 10px; color: oklch(0.76 0.145 65); font-weight: 600; } .ds-stage-title { margin-top: 8px; font-size: 13px; font-weight: 600; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Night-Shift Bench",
+    "overview": "Night Crew separates its public product entry (/) from its operational workspace (/overview and focused sub-routes). Instead of generic blue-navy AI dark themes and cyan/green badge walls, the system pairs neutral obsidian-graphite surfaces with a warm amber lamp accent and hairline structural dividers.",
+    "keyCharacteristics": [
+      "Warm obsidian dark canvas (oklch(0.13 0.008 260)) with neutral graphite panels and 1px dividers",
+      "Warm Amber primary brand accent paired with restrained sage emerald for verified gates and terracotta for kills",
+      "Distinct public Landing Page (/) decoupled from the left-rail operational shell",
+      "IBM Plex Sans for editorial prose paired with JetBrains Mono (tabular-nums) strictly for code, timestamps, and metrics"
+    ],
+    "rules": [
+      {
+        "name": "The Zero-Neon Rule",
+        "body": "Never use saturated cyan, purple gradients, or multi-color badge clutter on resting surfaces; reserve color strictly for primary actions and verified pass/fail outcomes.",
+        "section": "colors"
+      }
+    ],
+    "dos": [
+      "Do keep / as a clean product landing page separate from the operational workspace.",
+      "Do give each workspace route a single non-duplicated responsibility.",
+      "Do respect prefers-reduced-motion via MotionConfig reducedMotion=\"user\"."
+    ],
+    "donts": [
+      "Don't leak internal SRS IDs (FR-*), internal storage keys, or implementation jargon into UI copy.",
+      "Don't duplicate the same widgets across overview and detail pages.",
+      "Don't use emoji icons or generic blue-purple AI gradients."
+    ]
+  }
+}

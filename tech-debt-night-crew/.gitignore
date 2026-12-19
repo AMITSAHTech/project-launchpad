@@ -1,0 +1,7 @@
+node_modules/
+dist/
+.env
+*.tmp
+
+# Do NOT gitignore runs/ - your 6-hour log, checkpoint and morning report
+# are required submission evidence (see SRS deliverables checklist).
