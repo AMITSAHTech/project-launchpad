@@ -41,3 +41,5 @@ tech-debt-night-crew/runs/*.tmp
 *.njsproj
 *.sln
 *.sw?
+
+.scannerwork
