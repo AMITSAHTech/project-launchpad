@@ -16,14 +16,14 @@ export interface AuditLogEntry {
 }
 
 const SECRET_PATTERNS: RegExp[] = [
-  /(ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9_]{20,}/g,
-  /github_pat_[A-Za-z0-9_]{20,}/g,
-  /sk-[A-Za-z0-9_-]{16,}/g,
-  /sq[upa]_[A-Za-z0-9]{16,}/g,
-  /Bearer\s+[A-Za-z0-9._~+/=-]{16,}/gi,
-  /Basic\s+[A-Za-z0-9+/=]{8,}/gi,
+  /\b(ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9_]{20,}/g,
+  /\bgithub_pat_[A-Za-z0-9_]{20,}/g,
+  /\bsk-[A-Za-z0-9_-]{16,}/g,
+  /\bsq[upa]_[A-Za-z0-9]{16,}/g,
+  /\bBearer\s+[A-Za-z0-9._~+/=-]{16,}/gi,
+  /\bBasic\s+[A-Za-z0-9+/=]{8,}/gi,
   /(https?:\/\/)[^/\s:@]+:[^/\s@]+@/gi,
-  /(SONAR_TOKEN|SONARQUBE_TOKEN|GITHUB_TOKEN|ANTHROPIC_API_KEY|OPENAI_API_KEY|STATUS_SERVER_TOKEN)=[^\s"']+/gi,
+  /\b(SONAR_TOKEN|SONARQUBE_TOKEN|GITHUB_TOKEN|ANTHROPIC_API_KEY|OPENAI_API_KEY|STATUS_SERVER_TOKEN)=[^\s"']+/gi,
 ];
 
 export function redactSecrets(input: string): string {

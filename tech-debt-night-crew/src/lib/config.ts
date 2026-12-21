@@ -106,6 +106,9 @@ export function loadWorkerConfig(overrides: Partial<WorkerConfig> = {}): WorkerC
       overrides.tirionMaxModelRequests ?? Math.round(parseNumberEnv("TIRION_MAX_MODEL_REQUESTS", 24, 1, 100)),
     tirionTimeoutSeconds:
       overrides.tirionTimeoutSeconds ?? Math.round(parseNumberEnv("TIRION_TIMEOUT_SECONDS", 900, 30, 3600)),
+    tirionProviderProfile:
+      overrides.tirionProviderProfile ?? process.env.TIRION_PROVIDER_PROFILE ?? "",
+    tirionModel: overrides.tirionModel ?? process.env.TIRION_MODEL ?? "",
     omegaModel: overrides.omegaModel ?? process.env.OMEGA_MODEL ?? "",
     statusServerPort: overrides.statusServerPort ?? Math.round(parseNumberEnv("PORT", 8787, 1, 65535)),
     allowedOrigins,

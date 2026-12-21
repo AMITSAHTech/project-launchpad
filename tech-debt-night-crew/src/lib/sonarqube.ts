@@ -52,7 +52,7 @@ export async function triggerAnalysis(
   const analysisUrl = `${config.sonarUrl}/dashboard?id=${encodeURIComponent(config.sonarProjectKey)}&branch=${encodeURIComponent(safeBranch)}`;
   return {
     ok: res.exitCode === 0,
-    output: redactSecrets((res.stdout + "\n" + res.stderr).trim()).slice(0, 1000),
+    output: redactSecrets((res.stdout + "\n" + res.stderr).trim()).slice(-1000),
     ...(res.exitCode === 0 ? { analysisUrl } : {}),
   };
 }

@@ -55,11 +55,14 @@ export async function verify(
 
   const analysis = await triggerAnalysis(worker.worktreePath, worker.branch, config);
   if (!analysis.ok) {
+    const autoAnalysisEnabled = /Automatic Analysis is enabled/i.test(analysis.output);
     return {
       taskId: worker.taskId,
       testsPassed,
       testOutputPath,
-      sonarAnalysisRef: `Scanner exited non-zero: ${analysis.output.slice(0, 350)}`,
+      sonarAnalysisRef: autoAnalysisEnabled
+        ? "SonarQube Automatic Analysis is enabled on this project; push the branch or open a PR to trigger verification, or disable Automatic Analysis to use sonar-scanner-npm."
+        : `Scanner exited non-zero: ${analysis.output.slice(0, 350)}`,
       qualityGatePassed: false,
       newIssues: [],
     };

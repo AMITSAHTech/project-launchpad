@@ -131,6 +131,7 @@ export function isPathInTaskScope(changedPath: string, targetFile: string): bool
 
 export async function getWorktreeDiff(
   worktreeDir: string,
+  baseBranch = "main",
   maxLines = 120,
 ): Promise<{
   filesChanged: number;
@@ -138,7 +139,28 @@ export async function getWorktreeDiff(
   diffSummary: string;
   diffLines: string[];
 }> {
-  const changedFiles = await listChangedFiles(worktreeDir);
+  let changedFiles = await listChangedFiles(worktreeDir);
+  let stat = await runCommand("git", ["diff", "--stat"], { cwd: worktreeDir });
+  let diff = await runCommand("git", ["diff", "--unified=3"], { cwd: worktreeDir });
+
+  // If the coding agent already committed its change on the isolated branch, inspect baseBranch...HEAD.
+  if (changedFiles.length === 0) {
+    const committedNames = await runCommand("git", ["diff", "--name-only", `${baseBranch}...HEAD`], {
+      cwd: worktreeDir,
+    });
+    changedFiles = committedNames.stdout
+      .split(/\r?\n/)
+      .map((line) => line.trim().replace(/\\/g, "/"))
+      .filter(Boolean);
+    if (changedFiles.length > 0) {
+      stat = await runCommand("git", ["diff", "--stat", `${baseBranch}...HEAD`], {
+        cwd: worktreeDir,
+      });
+      diff = await runCommand("git", ["diff", "--unified=3", `${baseBranch}...HEAD`], {
+        cwd: worktreeDir,
+      });
+    }
+  }
 
   if (changedFiles.length === 0) {
     return {
@@ -149,8 +171,6 @@ export async function getWorktreeDiff(
     };
   }
 
-  const stat = await runCommand("git", ["diff", "--stat"], { cwd: worktreeDir });
-  const diff = await runCommand("git", ["diff", "--unified=3"], { cwd: worktreeDir });
   const rawLines = redactSecrets(diff.stdout)
     .split(/\r?\n/)
     .filter((line) => line.length > 0);
@@ -177,7 +197,50 @@ export async function commitAndPushBranch(
 
   const changedFiles = await listChangedFiles(worktreeDir);
   if (changedFiles.length === 0) {
-    return { committed: false, pushed: false };
+    // Support already-committed isolated branches (e.g., if the coding agent committed directly).
+    const committedNames = await runCommand("git", ["diff", "--name-only", `${baseBranch}...HEAD`], {
+      cwd: worktreeDir,
+    });
+    const committedFiles = committedNames.stdout
+      .split(/\r?\n/)
+      .map((line) => line.trim().replace(/\\/g, "/"))
+      .filter(Boolean);
+    if (committedFiles.length === 0) {
+      return { committed: false, pushed: false };
+    }
+    const forbiddenCommitted = committedFiles.filter((file) =>
+      FORBIDDEN_STAGE_PATTERNS.some((re) => re.test(file)),
+    );
+    if (forbiddenCommitted.length > 0) {
+      return {
+        committed: false,
+        pushed: false,
+        error: `Blocked pushing forbidden files: ${forbiddenCommitted.join(", ")}`,
+      };
+    }
+    if (targetFile) {
+      const outOfScopeCommitted = committedFiles.filter(
+        (file) => !isPathInTaskScope(file, targetFile),
+      );
+      if (outOfScopeCommitted.length > 0) {
+        return {
+          committed: false,
+          pushed: false,
+          error: `Blocked out-of-scope committed edits: ${outOfScopeCommitted.join(", ")}`,
+        };
+      }
+    }
+    const pushExisting = await runCommand("git", ["push", "-u", "origin", safeBranch], {
+      cwd: worktreeDir,
+    });
+    if (pushExisting.exitCode !== 0) {
+      return {
+        committed: true,
+        pushed: false,
+        error: `git push failed: ${redactSecrets(pushExisting.stderr.trim())}`,
+      };
+    }
+    return { committed: true, pushed: true };
   }
 
   const forbidden = changedFiles.filter((file) =>

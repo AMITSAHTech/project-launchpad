@@ -212,6 +212,8 @@ export interface WorkerConfig {
   budgetCapUsd: number;
   tirionMaxModelRequests: number;
   tirionTimeoutSeconds: number;
+  tirionProviderProfile: string;
+  tirionModel: string;
   omegaModel: string;
   statusServerPort: number;
   allowedOrigins: string[];

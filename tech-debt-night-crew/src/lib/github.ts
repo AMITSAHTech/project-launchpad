@@ -18,10 +18,24 @@ export async function openPullRequest(
   baseBranch: string,
   task: PlannedTask,
   idempotencyKeyValue: string,
+  githubRepo?: string,
 ): Promise<PullRequestResult> {
+  const repoArgs = githubRepo ? ["--repo", githubRepo] : [];
   const existing = await runCommand(
     "gh",
-    ["pr", "list", "--head", branch, "--state", "all", "--json", "url,number", "--jq", ".[0].url"],
+    [
+      "pr",
+      "list",
+      ...repoArgs,
+      "--head",
+      branch,
+      "--state",
+      "all",
+      "--json",
+      "url,number",
+      "--jq",
+      ".[0].url",
+    ],
     { cwd: worktreeDir },
   );
 
@@ -49,7 +63,19 @@ export async function openPullRequest(
 
   const created = await runCommand(
     "gh",
-    ["pr", "create", "--title", title, "--body", body, "--head", branch, "--base", baseBranch],
+    [
+      "pr",
+      "create",
+      ...repoArgs,
+      "--title",
+      title,
+      "--body",
+      body,
+      "--head",
+      branch,
+      "--base",
+      baseBranch,
+    ],
     { cwd: worktreeDir },
   );
 

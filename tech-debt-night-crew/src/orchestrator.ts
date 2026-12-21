@@ -421,6 +421,7 @@ async function main(): Promise<void> {
           config.baseBranch,
           task,
           task.idempotencyKey,
+          config.githubRepo || undefined,
         );
         prUrl = pr.prUrl;
         prNumber = pr.prNumber;

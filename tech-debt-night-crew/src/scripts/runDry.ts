@@ -59,6 +59,7 @@ async function main(): Promise<void> {
         config.baseBranch,
         task,
         task.idempotencyKey,
+        config.githubRepo || undefined,
       );
       await logger.append({
         runId,
