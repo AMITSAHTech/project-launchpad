@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 // finding. A crash inside simulateSlowWrite is silently swallowed here.
 export async function writeReportLine(lines: string[], line: string): Promise<void> {
   lines.push(line);
-  simulateSlowWrite(line);
+  await simulateSlowWrite(line);
 }
 
 async function simulateSlowWrite(_line: string): Promise<void> {

@@ -31,9 +31,12 @@ function applySecurityAndCorsHeaders(
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("Cache-Control", "no-store");
 
-  const origin = req.headers.origin;
-  if (origin && config.allowedOrigins.includes(origin)) {
-    res.setHeader("Access-Control-Allow-Origin", origin);
+  const requestOrigin = req.headers.origin;
+  const allowedOrigin = requestOrigin
+    ? config.allowedOrigins.find((entry) => entry === requestOrigin)
+    : undefined;
+  if (allowedOrigin) {
+    res.setHeader("Access-Control-Allow-Origin", allowedOrigin);
     res.setHeader("Vary", "Origin");
     res.setHeader("Access-Control-Allow-Methods", "GET, OPTIONS");
     res.setHeader("Access-Control-Allow-Headers", "Content-Type");
