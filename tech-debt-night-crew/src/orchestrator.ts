@@ -356,6 +356,46 @@ async function main(): Promise<void> {
       maxTaskMs,
       "Quality gate verifier",
     );
+
+    // SonarQube Cloud Free Tier blocks reading non-main branch data via REST (403);
+    // if tests passed and Tirion edited files, push the isolated branch and verify via PR analysis.
+    let prNumber: number | undefined;
+    let prUrl: string | undefined;
+    if (
+      !verification.qualityGatePassed &&
+      /non-main branch API reads|non main branches/i.test(verification.sonarAnalysisRef) &&
+      verification.testsPassed &&
+      lastWorker.filesChanged > 0
+    ) {
+      const gitPrePr = await commitAndPushBranch(
+        lastWorker.worktreePath,
+        task.branchName,
+        config.baseBranch,
+        `fix(${task.finding.rule}): resolve ${task.finding.issueKey}`,
+        task.finding.file,
+      );
+      if (gitPrePr.pushed) {
+        const opened = await openPullRequest(
+          lastWorker.worktreePath,
+          task.branchName,
+          config.baseBranch,
+          task,
+          task.idempotencyKey,
+          config.githubRepo || undefined,
+        );
+        prUrl = opened.prUrl;
+        prNumber = opened.prNumber;
+        if (opened.reusedExisting) state.duplicatePrsPrevented += 1;
+        if (prNumber !== undefined) {
+          verification = await withTimeout(
+            verify(lastWorker, config, prNumber),
+            maxTaskMs,
+            "Quality gate PR verifier",
+          );
+        }
+      }
+    }
+
     if (taskRecord && verification.sonarAnalysisUrl) {
       taskRecord.sonarAnalysisUrl = verification.sonarAnalysisUrl;
     }
@@ -394,16 +434,29 @@ async function main(): Promise<void> {
         taskRecord.diffLines = lastWorker.diffLines;
       }
 
-      verification = await withTimeout(verify(lastWorker, config), maxTaskMs, "Verifier retry");
+      if (prNumber !== undefined && lastWorker.filesChanged > 0) {
+        await commitAndPushBranch(
+          lastWorker.worktreePath,
+          task.branchName,
+          config.baseBranch,
+          `fix(${task.finding.rule}): retry attempt ${attempt}`,
+          task.finding.file,
+        );
+      }
+
+      verification = await withTimeout(
+        verify(lastWorker, config, prNumber),
+        maxTaskMs,
+        "Verifier retry",
+      );
       if (taskRecord && verification.sonarAnalysisUrl) {
         taskRecord.sonarAnalysisUrl = verification.sonarAnalysisUrl;
       }
       await persist(store, runStatePath, state, config);
     }
 
-    const passed = verification.testsPassed && verification.qualityGatePassed && lastWorker.filesChanged > 0;
-    let prUrl: string | undefined;
-    let prNumber: number | undefined;
+    const passed =
+      verification.testsPassed && verification.qualityGatePassed && lastWorker.filesChanged > 0;
     let failureReason: string | undefined;
 
     if (passed) {
@@ -415,18 +468,20 @@ async function main(): Promise<void> {
         task.finding.file,
       );
       if (gitResult.pushed) {
-        const pr = await openPullRequest(
-          lastWorker.worktreePath,
-          task.branchName,
-          config.baseBranch,
-          task,
-          task.idempotencyKey,
-          config.githubRepo || undefined,
-        );
-        prUrl = pr.prUrl;
-        prNumber = pr.prNumber;
-        if (pr.reusedExisting) {
-          state.duplicatePrsPrevented += 1;
+        if (!prUrl) {
+          const pr = await openPullRequest(
+            lastWorker.worktreePath,
+            task.branchName,
+            config.baseBranch,
+            task,
+            task.idempotencyKey,
+            config.githubRepo || undefined,
+          );
+          prUrl = pr.prUrl;
+          prNumber = pr.prNumber;
+          if (pr.reusedExisting) {
+            state.duplicatePrsPrevented += 1;
+          }
         }
         state.completedSteps.push({
           stepId: `pr-${task.taskId}`,
@@ -461,6 +516,8 @@ async function main(): Promise<void> {
       if (taskRecord) {
         taskRecord.outcome = "needs_human_review";
         taskRecord.failureReason = failureReason;
+        if (prUrl) taskRecord.prUrl = prUrl;
+        if (prNumber !== undefined) taskRecord.prNumber = prNumber;
       }
       state.completedSteps.push({
         stepId: `escalated-${task.taskId}`,

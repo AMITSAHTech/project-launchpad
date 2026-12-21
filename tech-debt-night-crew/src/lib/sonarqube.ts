@@ -25,18 +25,33 @@ function assertConfigured(config: WorkerConfig): void {
   }
 }
 
+export function isNonMainBranchForbiddenError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return /non main branches/i.test(msg) || /403/.test(msg);
+}
+
 export async function triggerAnalysis(
   worktreeDir: string,
   branch: string,
   config: WorkerConfig,
-): Promise<{ ok: boolean; output: string; analysisUrl?: string }> {
+  pullRequest?: { number: number; baseBranch: string },
+): Promise<{ ok: boolean; output: string; analysisUrl?: string; ceTaskId?: string }> {
   assertConfigured(config);
   const safeBranch = assertValidBranchName(branch);
   const args = [
     `-Dsonar.projectKey=${config.sonarProjectKey}`,
     `-Dsonar.host.url=${config.sonarUrl}`,
-    `-Dsonar.branch.name=${safeBranch}`,
   ];
+  if (pullRequest) {
+    const safeBase = assertValidBranchName(pullRequest.baseBranch);
+    args.push(
+      `-Dsonar.pullrequest.key=${pullRequest.number}`,
+      `-Dsonar.pullrequest.branch=${safeBranch}`,
+      `-Dsonar.pullrequest.base=${safeBase}`,
+    );
+  } else {
+    args.push(`-Dsonar.branch.name=${safeBranch}`);
+  }
   if (config.sonarOrg) {
     args.push(`-Dsonar.organization=${config.sonarOrg}`);
   }
@@ -49,15 +64,48 @@ export async function triggerAnalysis(
     }),
   });
 
-  const analysisUrl = `${config.sonarUrl}/dashboard?id=${encodeURIComponent(config.sonarProjectKey)}&branch=${encodeURIComponent(safeBranch)}`;
+  const rawCombined = redactSecrets((res.stdout + "\n" + res.stderr).trim());
+  const ceMatch = rawCombined.match(/api\/ce\/task\?id=([A-Za-z0-9_-]+)/);
+  const analysisUrl = pullRequest
+    ? `${config.sonarUrl}/dashboard?id=${encodeURIComponent(config.sonarProjectKey)}&pullRequest=${encodeURIComponent(String(pullRequest.number))}`
+    : `${config.sonarUrl}/dashboard?id=${encodeURIComponent(config.sonarProjectKey)}&branch=${encodeURIComponent(safeBranch)}`;
+
   return {
     ok: res.exitCode === 0,
-    output: redactSecrets((res.stdout + "\n" + res.stderr).trim()).slice(-1000),
+    output: rawCombined.slice(-1000),
     ...(res.exitCode === 0 ? { analysisUrl } : {}),
+    ...(ceMatch?.[1] ? { ceTaskId: ceMatch[1] } : {}),
   };
 }
 
-export async function fetchOpenIssues(config: WorkerConfig, branch?: string): Promise<ScoutFinding[]> {
+export async function waitForCeTask(
+  config: WorkerConfig,
+  ceTaskId: string,
+  timeoutMs = 120_000,
+): Promise<boolean> {
+  assertConfigured(config);
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const url = `${config.sonarUrl}/api/ce/task?id=${encodeURIComponent(ceTaskId)}`;
+    const res = await fetch(url, {
+      headers: authHeaders(config.sonarToken),
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+    });
+    if (!res.ok) return false;
+    const body = (await res.json()) as { task?: { status?: string } };
+    const status = body.task?.status;
+    if (status === "SUCCESS") return true;
+    if (status === "FAILED" || status === "CANCELED") return false;
+    await new Promise((resolve) => setTimeout(resolve, 3000));
+  }
+  return false;
+}
+
+export async function fetchOpenIssues(
+  config: WorkerConfig,
+  branch?: string,
+  pullRequestNumber?: number,
+): Promise<ScoutFinding[]> {
   assertConfigured(config);
   const params = new URLSearchParams({
     componentKeys: config.sonarProjectKey,
@@ -65,7 +113,9 @@ export async function fetchOpenIssues(config: WorkerConfig, branch?: string): Pr
     types: "CODE_SMELL,BUG",
     ps: "100",
   });
-  if (branch) {
+  if (pullRequestNumber !== undefined) {
+    params.set("pullRequest", String(pullRequestNumber));
+  } else if (branch) {
     params.set("branch", assertValidBranchName(branch));
   }
 
@@ -112,12 +162,20 @@ export async function fetchOpenIssues(config: WorkerConfig, branch?: string): Pr
     });
 }
 
-export async function qualityGatePasses(config: WorkerConfig, branch = "main"): Promise<boolean> {
+export async function qualityGatePasses(
+  config: WorkerConfig,
+  branch = "main",
+  pullRequestNumber?: number,
+): Promise<boolean> {
   assertConfigured(config);
   const params = new URLSearchParams({
     projectKey: config.sonarProjectKey,
-    branch: assertValidBranchName(branch),
   });
+  if (pullRequestNumber !== undefined) {
+    params.set("pullRequest", String(pullRequestNumber));
+  } else {
+    params.set("branch", assertValidBranchName(branch));
+  }
   const url = `${config.sonarUrl}/api/qualitygates/project_status?${params.toString()}`;
   const res = await fetch(url, {
     headers: authHeaders(config.sonarToken),

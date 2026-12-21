@@ -2,18 +2,25 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import { buildSanitizedChildEnv, runCommand } from "../lib/exec.js";
 import { redactSecrets } from "../lib/logger.js";
-import { fetchOpenIssues, qualityGatePasses, triggerAnalysis } from "../lib/sonarqube.js";
+import {
+  fetchOpenIssues,
+  isNonMainBranchForbiddenError,
+  qualityGatePasses,
+  triggerAnalysis,
+  waitForCeTask,
+} from "../lib/sonarqube.js";
 import type { VerificationResult, WorkerConfig, WorkerResult } from "../types.js";
 
 /**
  * Independent verifier agent.
  * Executes the target repository's test suite inside the isolated worktree with a sanitized
  * environment (no worker tokens inherited), triggers a fresh SonarQube analysis against the
- * fix branch, and checks the unchanged branch quality gate.
+ * fix branch (or pull request on SonarQube Cloud Free Tier), and checks the unchanged gate.
  */
 export async function verify(
   worker: WorkerResult,
   config: WorkerConfig,
+  pullRequestNumber?: number,
 ): Promise<VerificationResult> {
   const testResultsDir = path.resolve(config.runsDir, "test-results");
   await fs.mkdir(testResultsDir, { recursive: true });
@@ -53,7 +60,12 @@ export async function verify(
     };
   }
 
-  const analysis = await triggerAnalysis(worker.worktreePath, worker.branch, config);
+  const prArg =
+    pullRequestNumber !== undefined
+      ? { number: pullRequestNumber, baseBranch: config.baseBranch }
+      : undefined;
+
+  const analysis = await triggerAnalysis(worker.worktreePath, worker.branch, config, prArg);
   if (!analysis.ok) {
     const autoAnalysisEnabled = /Automatic Analysis is enabled/i.test(analysis.output);
     return {
@@ -68,18 +80,38 @@ export async function verify(
     };
   }
 
-  const [newIssues, qualityGatePassed] = await Promise.all([
-    fetchOpenIssues(config, worker.branch),
-    qualityGatePasses(config, worker.branch),
-  ]);
+  if (analysis.ceTaskId) {
+    await waitForCeTask(config, analysis.ceTaskId, 120_000);
+  }
 
-  return {
-    taskId: worker.taskId,
-    testsPassed,
-    testOutputPath,
-    sonarAnalysisRef: analysis.output.slice(0, 400),
-    ...(analysis.analysisUrl ? { sonarAnalysisUrl: analysis.analysisUrl } : {}),
-    qualityGatePassed,
-    newIssues,
-  };
+  try {
+    const [newIssues, qualityGatePassed] = await Promise.all([
+      fetchOpenIssues(config, worker.branch, pullRequestNumber),
+      qualityGatePasses(config, worker.branch, pullRequestNumber),
+    ]);
+
+    return {
+      taskId: worker.taskId,
+      testsPassed,
+      testOutputPath,
+      sonarAnalysisRef: analysis.output.slice(0, 400),
+      ...(analysis.analysisUrl ? { sonarAnalysisUrl: analysis.analysisUrl } : {}),
+      qualityGatePassed,
+      newIssues,
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    const planHint = isNonMainBranchForbiddenError(err)
+      ? " (SonarQube Cloud Free Tier blocks non-main branch API reads; using pull-request analysis mode resolves this.)"
+      : "";
+    return {
+      taskId: worker.taskId,
+      testsPassed,
+      testOutputPath,
+      sonarAnalysisRef: `SonarQube API check failed: ${redactSecrets(msg)}${planHint}`,
+      ...(analysis.analysisUrl ? { sonarAnalysisUrl: analysis.analysisUrl } : {}),
+      qualityGatePassed: false,
+      newIssues: [],
+    };
+  }
 }
