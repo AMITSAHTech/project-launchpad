@@ -128,8 +128,38 @@ export function recordCheckpoint(
   return checkpoint;
 }
 
-async function main(): Promise<void> {
-  const config = loadWorkerConfig();
+export interface OrchestratorDeps {
+  isGitRepository: typeof isGitRepository;
+  scoutRepository: typeof scoutRepository;
+  planTasks: typeof planTasks;
+  runTirionWorker: typeof runTirionWorker;
+  verify: typeof verify;
+  commitAndPushBranch: typeof commitAndPushBranch;
+  openPullRequest: typeof openPullRequest;
+  writeMorningReport: typeof writeMorningReport;
+  sleep: (ms: number) => Promise<void>;
+  exit: (code: number) => never | void;
+}
+
+const defaultDeps: OrchestratorDeps = {
+  isGitRepository,
+  scoutRepository,
+  planTasks,
+  runTirionWorker,
+  verify,
+  commitAndPushBranch,
+  openPullRequest,
+  writeMorningReport,
+  sleep,
+  exit: (code) => process.exit(code),
+};
+
+export async function runOrchestrator(
+  configOverride?: WorkerConfig,
+  depsOverride?: Partial<OrchestratorDeps>,
+): Promise<RunState> {
+  const deps: OrchestratorDeps = { ...defaultDeps, ...depsOverride };
+  const config = configOverride ?? loadWorkerConfig();
   const checkpointPath = path.join(config.runsDir, "checkpoint.json");
   const runStatePath = path.join(config.runsDir, "run-state.json");
   const logPath = path.join(config.runsDir, "night-shift.log");
@@ -181,10 +211,13 @@ async function main(): Promise<void> {
       console.log(`[orchestrator] Received ${signal}; pausing cleanly after current operation.`);
     }
   };
-  process.once("SIGINT", () => requestStop("SIGINT"));
-  process.once("SIGTERM", () => requestStop("SIGTERM"));
+  const onSigInt = () => requestStop("SIGINT");
+  const onSigTerm = () => requestStop("SIGTERM");
+  process.once("SIGINT", onSigInt);
+  process.once("SIGTERM", onSigTerm);
 
-  if (!(await isGitRepository(config.targetRepoPath))) {
+  try {
+  if (!(await deps.isGitRepository(config.targetRepoPath))) {
     const msg = `TARGET_REPO_PATH is not a git repository: ${config.targetRepoPath}. Initialize git and set base branch "${config.baseBranch}".`;
     const errLog = await logger.append({
       runId: state.runId,
@@ -197,8 +230,9 @@ async function main(): Promise<void> {
     state.logs.push(errLog);
     state.status = "paused";
     await persist(store, runStatePath, state, config);
-    await writeMorningReport(state, config.runsDir);
-    process.exit(1);
+    await deps.writeMorningReport(state, config.runsDir);
+    deps.exit(1);
+    return state;
   }
 
   const maxRunMs = config.maxRunHours * 60 * 60 * 1000;
@@ -225,7 +259,7 @@ async function main(): Promise<void> {
 
     let scoutResult;
     try {
-      scoutResult = await withTimeout(scoutRepository(config), 60_000, "SonarQube scout");
+      scoutResult = await withTimeout(deps.scoutRepository(config), 60_000, "SonarQube scout");
     } catch (err) {
       const errLog = await logger.append({
         runId: state.runId,
@@ -237,7 +271,7 @@ async function main(): Promise<void> {
       });
       state.logs.push(errLog);
       await persist(store, runStatePath, state, config);
-      await sleep(Math.min(config.pollIntervalSeconds, 60) * 1000);
+      await deps.sleep(Math.min(config.pollIntervalSeconds, 60) * 1000);
       continue;
     }
 
@@ -268,7 +302,7 @@ async function main(): Promise<void> {
     state.logs.push(scoutLog);
 
     const handledKeys = new Set(state.completedSteps.map((s) => s.idempotencyKey));
-    const plan = planTasks(state.runId, scoutResult.findings, config.maxRetries, handledKeys);
+    const plan = deps.planTasks(state.runId, scoutResult.findings, config.maxRetries, handledKeys);
 
     // Merge planner output without losing prior task outcomes
     const existingById = new Map(state.tasks.map((t) => [t.id, t]));
@@ -291,7 +325,7 @@ async function main(): Promise<void> {
       state.logs.push(idleLog);
       state.currentStage = "planner";
       await persist(store, runStatePath, state, config);
-      await sleep(config.pollIntervalSeconds * 1000);
+      await deps.sleep(config.pollIntervalSeconds * 1000);
       continue;
     }
 
@@ -328,7 +362,7 @@ async function main(): Promise<void> {
     let attempt = 1;
     let feedback: string | undefined;
     let lastWorker = await withTimeout(
-      runTirionWorker({ ...task, attempt }, config, feedback),
+      deps.runTirionWorker({ ...task, attempt }, config, feedback),
       maxTaskMs,
       "Tirion worker",
     );
@@ -353,7 +387,7 @@ async function main(): Promise<void> {
     await persist(store, runStatePath, state, config);
 
     let verification = await withTimeout(
-      verify(lastWorker, config),
+      deps.verify(lastWorker, config),
       maxTaskMs,
       "Quality gate verifier",
     );
@@ -368,7 +402,7 @@ async function main(): Promise<void> {
       verification.testsPassed &&
       lastWorker.filesChanged > 0
     ) {
-      const gitPrePr = await commitAndPushBranch(
+      const gitPrePr = await deps.commitAndPushBranch(
         lastWorker.worktreePath,
         task.branchName,
         config.baseBranch,
@@ -376,7 +410,7 @@ async function main(): Promise<void> {
         task.finding.file,
       );
       if (gitPrePr.pushed) {
-        const opened = await openPullRequest(
+        const opened = await deps.openPullRequest(
           lastWorker.worktreePath,
           task.branchName,
           config.baseBranch,
@@ -389,7 +423,7 @@ async function main(): Promise<void> {
         if (opened.reusedExisting) state.duplicatePrsPrevented += 1;
         if (prNumber !== undefined) {
           verification = await withTimeout(
-            verify(lastWorker, config, prNumber),
+            deps.verify(lastWorker, config, prNumber),
             maxTaskMs,
             "Quality gate PR verifier",
           );
@@ -422,7 +456,7 @@ async function main(): Promise<void> {
       state.logs.push(retryLog);
 
       lastWorker = await withTimeout(
-        runTirionWorker({ ...task, attempt }, config, feedback),
+        deps.runTirionWorker({ ...task, attempt }, config, feedback),
         maxTaskMs,
         "Tirion retry",
       );
@@ -436,7 +470,7 @@ async function main(): Promise<void> {
       }
 
       if (prNumber !== undefined && lastWorker.filesChanged > 0) {
-        await commitAndPushBranch(
+        await deps.commitAndPushBranch(
           lastWorker.worktreePath,
           task.branchName,
           config.baseBranch,
@@ -446,7 +480,7 @@ async function main(): Promise<void> {
       }
 
       verification = await withTimeout(
-        verify(lastWorker, config, prNumber),
+        deps.verify(lastWorker, config, prNumber),
         maxTaskMs,
         "Verifier retry",
       );
@@ -461,7 +495,7 @@ async function main(): Promise<void> {
     let failureReason: string | undefined;
 
     if (passed) {
-      const gitResult = await commitAndPushBranch(
+      const gitResult = await deps.commitAndPushBranch(
         lastWorker.worktreePath,
         task.branchName,
         config.baseBranch,
@@ -470,7 +504,7 @@ async function main(): Promise<void> {
       );
       if (gitResult.pushed) {
         if (!prUrl) {
-          const pr = await openPullRequest(
+          const pr = await deps.openPullRequest(
             lastWorker.worktreePath,
             task.branchName,
             config.baseBranch,
@@ -560,10 +594,10 @@ async function main(): Promise<void> {
 
     state.currentTaskId = null;
     await persist(store, runStatePath, state, config);
-    await writeMorningReport(state, config.runsDir);
+    await deps.writeMorningReport(state, config.runsDir);
   }
 
-  if (!state.stopRequested) {
+  if (!state.stopRequested && state.status === "running") {
     state.status = "completed";
   }
   const stopLog = await logger.append({
@@ -576,14 +610,19 @@ async function main(): Promise<void> {
   });
   state.logs.push(stopLog);
   await persist(store, runStatePath, state, config);
-  await writeMorningReport(state, config.runsDir);
+  await deps.writeMorningReport(state, config.runsDir);
+  return state;
+  } finally {
+    process.removeListener("SIGINT", onSigInt);
+    process.removeListener("SIGTERM", onSigTerm);
+  }
 }
 
 const isMain =
   Boolean(process.argv[1]) &&
   path.resolve(process.argv[1]!) === path.resolve(fileURLToPath(import.meta.url));
 if (isMain) {
-  main().catch((err) => {
+  runOrchestrator().catch((err) => {
     console.error("[orchestrator] Fatal error:", err);
     process.exit(1);
   });
