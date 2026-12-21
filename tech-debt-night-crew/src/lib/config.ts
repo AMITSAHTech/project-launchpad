@@ -52,6 +52,14 @@ function parseCommandEnv(raw: string | undefined, fallback: string[]): string[] 
   return tokens;
 }
 
+function trimTrailingSlashes(raw: string): string {
+  let end = raw.length;
+  while (end > 0 && raw.charCodeAt(end - 1) === 47) {
+    end -= 1;
+  }
+  return end === raw.length ? raw : raw.slice(0, end);
+}
+
 export function loadWorkerConfig(overrides: Partial<WorkerConfig> = {}): WorkerConfig {
   loadDotEnvIfPresent();
   const targetRepoPath = path.resolve(
@@ -89,7 +97,7 @@ export function loadWorkerConfig(overrides: Partial<WorkerConfig> = {}): WorkerC
     runsDir,
     baseBranch: overrides.baseBranch ?? process.env.BASE_BRANCH ?? "main",
     githubRepo: overrides.githubRepo ?? process.env.GITHUB_REPO ?? "",
-    sonarUrl: (overrides.sonarUrl ?? process.env.SONARQUBE_URL ?? "https://sonarcloud.io").replace(/\/+$/, ""),
+    sonarUrl: trimTrailingSlashes(overrides.sonarUrl ?? process.env.SONARQUBE_URL ?? "https://sonarcloud.io"),
     sonarToken: overrides.sonarToken ?? process.env.SONARQUBE_TOKEN ?? "",
     sonarProjectKey: overrides.sonarProjectKey ?? process.env.SONARQUBE_PROJECT_KEY ?? "",
     sonarOrg: overrides.sonarOrg ?? process.env.SONARQUBE_ORG ?? "",
