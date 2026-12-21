@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { CheckpointStore, toLiveRunStatePayload, writeJsonAtomic } from "./lib/checkpoint.js";
 import { loadWorkerConfig } from "./lib/config.js";
 import { commitAndPushBranch, isGitRepository } from "./lib/git.js";
@@ -23,7 +24,7 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+export function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms);
     promise.then(
@@ -39,7 +40,7 @@ function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise
   });
 }
 
-function createFreshState(config: WorkerConfig): RunState {
+export function createFreshState(config: WorkerConfig): RunState {
   const now = new Date().toISOString();
   return {
     runId: `run-${now.slice(0, 10).replace(/-/g, "")}-${randomUUID().slice(0, 6)}`,
@@ -85,7 +86,7 @@ function createFreshState(config: WorkerConfig): RunState {
   };
 }
 
-async function persist(
+export async function persist(
   store: CheckpointStore,
   runStatePath: string,
   state: RunState,
@@ -97,7 +98,7 @@ async function persist(
   await writeJsonAtomic(runStatePath, toLiveRunStatePayload(state, config.verificationPath));
 }
 
-function recordCheckpoint(
+export function recordCheckpoint(
   state: RunState,
   taskId: string,
   stageId: PipelineStageId,
@@ -578,7 +579,12 @@ async function main(): Promise<void> {
   await writeMorningReport(state, config.runsDir);
 }
 
-main().catch((err) => {
-  console.error("[orchestrator] Fatal error:", err);
-  process.exit(1);
-});
+const isMain =
+  Boolean(process.argv[1]) &&
+  path.resolve(process.argv[1]!) === path.resolve(fileURLToPath(import.meta.url));
+if (isMain) {
+  main().catch((err) => {
+    console.error("[orchestrator] Fatal error:", err);
+    process.exit(1);
+  });
+}
