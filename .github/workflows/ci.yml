@@ -1,0 +1,57 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  dashboard:
+    name: Mission Control Dashboard
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - run: npx tsc --noEmit
+      - run: bun run test
+      - run: bun run build
+
+  worker:
+    name: Omega + Tirion Worker
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: tech-debt-night-crew
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.18"
+          cache: npm
+          cache-dependency-path: tech-debt-night-crew/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+
+  sample-target:
+    name: Sample Target Repository
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: sample-target-repo
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.18"
+          cache: npm
+          cache-dependency-path: sample-target-repo/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - run: npm run build

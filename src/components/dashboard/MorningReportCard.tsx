@@ -1,10 +1,10 @@
 import { AlertOctagon, CheckCircle2, ExternalLink, Lock } from "lucide-react";
 
-import type { CloudConfig, RunState } from "@/lib/types";
+import type { RunState, RunnerConfig } from "@/lib/types";
 
 interface MorningReportCardProps {
   state: RunState;
-  config: CloudConfig;
+  config: RunnerConfig;
 }
 
 export function MorningReportCard({ state, config }: MorningReportCardProps) {
@@ -17,12 +17,11 @@ export function MorningReportCard({ state, config }: MorningReportCardProps) {
 
   return (
     <div className="space-y-6">
-      {/* Executive Summary Strip */}
       <div className="grid grid-cols-2 divide-x divide-y divide-border rounded-lg border border-border bg-card lg:grid-cols-4 lg:divide-y-0">
         <div className="px-5 py-3.5">
           <div className="text-[11px] text-muted-foreground">Overnight Window</div>
           <div className="mt-1 font-mono text-base font-semibold tabular-nums text-foreground">
-            {state.simulatedHoursElapsed.toFixed(2)}h / {state.targetHours.toFixed(1)}h
+            {state.elapsedHours.toFixed(2)}h / {state.targetHours.toFixed(1)}h
           </div>
         </div>
         <div className="px-5 py-3.5">
@@ -40,12 +39,11 @@ export function MorningReportCard({ state, config }: MorningReportCardProps) {
         <div className="px-5 py-3.5">
           <div className="text-[11px] text-muted-foreground">Spend vs Cap</div>
           <div className="mt-1 font-mono text-base font-semibold tabular-nums text-signal-pass">
-            ${state.estimatedCostUsd.toFixed(2)} / ${state.budgetCapUsd.toFixed(2)}
+            ${state.estimatedCostUsd.toFixed(4)} / ${state.budgetCapUsd.toFixed(2)}
           </div>
         </div>
       </div>
 
-      {/* Two-Column Triage Deck */}
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
         <section className="space-y-3">
           <div className="flex items-center justify-between border-b border-border pb-2">
@@ -60,7 +58,8 @@ export function MorningReportCard({ state, config }: MorningReportCardProps) {
 
           {prsOpened.length === 0 ? (
             <div className="rounded-lg border border-dashed border-border bg-card/50 px-4 py-8 text-center text-xs text-muted-foreground">
-              No pull requests opened yet. Start or step the remediation run to verify fixes.
+              No pull requests recorded yet. Pull requests appear here only after tests and the
+              SonarQube Cloud quality gate pass.
             </div>
           ) : (
             <ul className="divide-y divide-border rounded-lg border border-border bg-card">
@@ -69,7 +68,9 @@ export function MorningReportCard({ state, config }: MorningReportCardProps) {
                   <div className="flex items-start justify-between gap-3">
                     <div className="space-y-1">
                       <div className="flex flex-wrap items-center gap-2 font-mono text-xs">
-                        <span className="font-semibold text-signal-pass">PR #{task.prNumber}</span>
+                        <span className="font-semibold text-signal-pass">
+                          {task.prNumber ? `PR #${task.prNumber}` : "PR Opened"}
+                        </span>
                         <span className="text-muted-foreground">·</span>
                         <span className="text-foreground">{task.rule}</span>
                         <span className="text-[11px] text-muted-foreground">{task.severity}</span>
@@ -112,7 +113,7 @@ export function MorningReportCard({ state, config }: MorningReportCardProps) {
               <AlertOctagon className="h-4 w-4 text-primary" aria-hidden="true" />
               Needs Human Review &amp; Policy Exclusions
             </h2>
-            <span className="font-mono text-[11px] text-muted-foreground">main untouched</span>
+            <span className="font-mono text-[11px] text-muted-foreground">base untouched</span>
           </div>
 
           <ul className="divide-y divide-border rounded-lg border border-border bg-card">
@@ -149,17 +150,16 @@ export function MorningReportCard({ state, config }: MorningReportCardProps) {
 
             {escalated.length === 0 && skipped.length === 0 ? (
               <li className="px-4 py-8 text-center text-xs text-muted-foreground">
-                No escalated or excluded items recorded.
+                No escalated or excluded items recorded yet.
               </li>
             ) : null}
           </ul>
 
-          {config.mode === "simulation" ? (
-            <p className="text-[11px] text-muted-foreground">
-              Running in Simulated Run mode. Connect your external worker in Settings to stream live
-              repository events.
-            </p>
-          ) : null}
+          <p className="text-[11px] text-muted-foreground">
+            Reading from <span className="font-mono text-foreground">{config.runnerEndpoint}</span>.
+            All data reflects real worker artifacts emitted to{" "}
+            <span className="font-mono">runs/</span>.
+          </p>
         </section>
       </div>
     </div>

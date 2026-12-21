@@ -1,181 +1,90 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { toast } from "sonner";
 
-import { createInitialRunState, DEFAULT_CLOUD_CONFIG } from "@/lib/mock-run-data";
+import { createEmptyRunState, DEFAULT_RUNNER_CONFIG } from "@/lib/empty-state";
 import {
-  advanceRunnerStep,
-  loadPersistedCloudConfig,
-  loadPersistedRunState,
-  persistCloudConfig,
-  persistRunState,
-  resetRunState,
-  resumeFromCheckpoint,
-  triggerPullThePlugCrash,
-} from "@/lib/runner-engine";
-import { parseRunState } from "@/lib/schemas";
-import type { CloudConfig, RunState } from "@/lib/types";
+  fetchLiveRunState,
+  loadPersistedRunnerConfig,
+  persistRunnerConfig,
+} from "@/lib/runner-client";
+import type { RunState, RunnerConfig, RunnerConnectionStatus } from "@/lib/types";
 import { MissionContext } from "@/lib/use-mission";
 
 export function MissionProvider({ children }: { children: ReactNode }) {
-  const [config, setConfig] = useState<CloudConfig>(DEFAULT_CLOUD_CONFIG);
+  const [config, setConfig] = useState<RunnerConfig>(DEFAULT_RUNNER_CONFIG);
   const [runState, setRunState] = useState<RunState>(() =>
-    createInitialRunState(DEFAULT_CLOUD_CONFIG),
+    createEmptyRunState(DEFAULT_RUNNER_CONFIG),
   );
-  const [hydrated, setHydrated] = useState(false);
-  const [liveReachable, setLiveReachable] = useState<boolean | null>(null);
-  const [lastLiveSyncAt, setLastLiveSyncAt] = useState<string | null>(null);
+  const [connectionStatus, setConnectionStatus] = useState<RunnerConnectionStatus>("connecting");
+  const [connectionError, setConnectionError] = useState<string | null>(null);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+  const [hasLiveData, setHasLiveData] = useState(false);
 
-  useEffect(() => {
-    const savedConfig = loadPersistedCloudConfig();
-    if (savedConfig) {
-      setConfig(savedConfig);
-    }
-    const savedRun = loadPersistedRunState();
-    if (savedRun) {
-      setRunState(savedRun);
-    }
-    setHydrated(true);
-  }, []);
-
-  useEffect(() => {
-    if (!hydrated || config.mode !== "simulation") return;
-    persistRunState(runState);
-  }, [runState, hydrated, config.mode]);
-
-  useEffect(() => {
-    if (!hydrated || config.mode !== "simulation" || runState.status !== "running") {
-      return;
-    }
-    const timer = window.setInterval(() => {
-      setRunState((prev) => {
-        if (prev.status !== "running") return prev;
-        return advanceRunnerStep(prev, config);
-      });
-    }, 1150);
-
-    return () => window.clearInterval(timer);
-  }, [hydrated, config, runState.status]);
-
-  const probeEndpoint = useCallback(async (endpoint: string): Promise<boolean> => {
-    try {
-      const res = await fetch(endpoint, { method: "GET" });
-      if (!res.ok) {
-        setLiveReachable(false);
-        return false;
-      }
-      setLiveReachable(true);
-      setLastLiveSyncAt(new Date().toISOString());
-      const contentType = res.headers.get("content-type") ?? "";
-      if (contentType.includes("application/json")) {
-        const json: unknown = await res.json();
-        const validated = parseRunState(json);
-        if (validated) {
-          setRunState(validated);
-        }
-      }
+  const pollEndpoint = useCallback(async (targetConfig: RunnerConfig): Promise<boolean> => {
+    const result = await fetchLiveRunState(targetConfig.runnerEndpoint);
+    if (result.status === "connected") {
+      setRunState(result.state);
+      setConnectionStatus("connected");
+      setConnectionError(null);
+      setLastSyncedAt(new Date().toISOString());
+      setHasLiveData(true);
       return true;
-    } catch {
-      setLiveReachable(false);
-      return false;
     }
+
+    if (result.status === "awaiting_run") {
+      setRunState(createEmptyRunState(targetConfig));
+      setConnectionStatus("awaiting_run");
+      setConnectionError(null);
+      setLastSyncedAt(new Date().toISOString());
+      setHasLiveData(false);
+      return true;
+    }
+
+    setConnectionStatus("unreachable");
+    setConnectionError(result.error);
+    return false;
   }, []);
 
   useEffect(() => {
-    if (!hydrated || config.mode !== "live") {
-      setLiveReachable(null);
-      return;
+    const stored = loadPersistedRunnerConfig();
+    const initial = stored ?? DEFAULT_RUNNER_CONFIG;
+    setConfig(initial);
+    if (stored) {
+      setRunState(createEmptyRunState(stored));
     }
-    void probeEndpoint(config.runnerEndpoint);
-    const timer = window.setInterval(() => {
-      void probeEndpoint(config.runnerEndpoint);
-    }, 4000);
-    return () => window.clearInterval(timer);
-  }, [hydrated, config.mode, config.runnerEndpoint, probeEndpoint]);
+    void pollEndpoint(initial);
+  }, [pollEndpoint]);
 
-  const probeLiveRunner = useCallback(
-    () => probeEndpoint(config.runnerEndpoint),
-    [config.runnerEndpoint, probeEndpoint],
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      void pollEndpoint(config);
+    }, config.pollIntervalMs);
+    return () => window.clearInterval(timer);
+  }, [config, pollEndpoint]);
+
+  const saveConfig = useCallback(
+    (nextConfig: RunnerConfig) => {
+      setConfig(nextConfig);
+      persistRunnerConfig(nextConfig);
+      void pollEndpoint(nextConfig);
+    },
+    [pollEndpoint],
   );
 
-  const startOrToggle = () => {
-    if (runState.status === "crashed") {
-      toast.error("Worker is halted. Resume from the latest checkpoint first.");
-      return;
-    }
-    if (runState.status === "completed") {
-      const fresh = resetRunState(config);
-      setRunState({ ...fresh, status: "running" });
-      toast.success("Started a fresh overnight remediation shift.");
-      return;
-    }
-    if (runState.status === "running") {
-      setRunState((prev) => ({ ...prev, status: "paused" }));
-      toast.info("Paused shift cleanly at current step.");
-      return;
-    }
-    setRunState((prev) => ({ ...prev, status: "running" }));
-  };
-
-  const stepOnce = () => {
-    if (runState.status === "crashed") {
-      toast.error("Worker halted. Resume from durable checkpoint first.");
-      return;
-    }
-    setRunState((prev) => advanceRunnerStep({ ...prev, status: "paused" }, config));
-  };
-
-  const pullThePlug = () => {
-    setRunState((prev) => triggerPullThePlugCrash(prev));
-    toast.error("Worker killed mid-step. Durable checkpoint preserved.");
-  };
-
-  const resume = () => {
-    setRunState((prev) => resumeFromCheckpoint(prev));
-    toast.success("Resumed from durable checkpoint with zero duplicate pull requests.");
-  };
-
-  const reset = () => {
-    const fresh = resetRunState(config);
-    setRunState(fresh);
-    persistRunState(fresh);
-    toast.info("Reset shift state to pre-run baseline.");
-  };
-
-  const saveConfig = (nextConfig: CloudConfig) => {
-    setConfig(nextConfig);
-    persistCloudConfig(nextConfig);
-    setRunState((prev) => ({
-      ...prev,
-      budgetCapUsd: nextConfig.budgetCapUsd,
-      tasks: prev.tasks.map((task) =>
-        task.outcome === "queued" ? { ...task, maxAttempts: nextConfig.maxRetries } : task,
-      ),
-      metrics: {
-        ...prev.metrics,
-        verificationPath:
-          nextConfig.verificationPath === "vortex"
-            ? "Sonar Vortex"
-            : "SonarQube CLI / MCP (Free Tier)",
-      },
-    }));
-    toast.success("Configuration saved.");
-  };
+  const refreshNow = useCallback(async () => {
+    return pollEndpoint(config);
+  }, [config, pollEndpoint]);
 
   return (
     <MissionContext.Provider
       value={{
         config,
         runState,
-        hydrated,
-        liveReachable,
-        lastLiveSyncAt,
-        startOrToggle,
-        stepOnce,
-        pullThePlug,
-        resume,
-        reset,
+        connectionStatus,
+        connectionError,
+        lastSyncedAt,
+        hasLiveData,
         saveConfig,
-        probeLiveRunner,
+        refreshNow,
       }}
     >
       {children}

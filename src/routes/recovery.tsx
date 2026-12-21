@@ -32,7 +32,7 @@ export const Route = createFileRoute("/recovery")({
 });
 
 function CrashRecoveryPage() {
-  const { runState, pullThePlug, resume } = useMission();
+  const { runState, refreshNow } = useMission();
   const [expandedCheckpointIds, setExpandedCheckpointIds] = useState<string[]>([]);
 
   const reversedCheckpoints = [...runState.checkpoints].reverse();
@@ -57,11 +57,11 @@ function CrashRecoveryPage() {
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <h1 className="text-xl font-semibold tracking-tight text-foreground sm:text-2xl">
-            Pull-the-Plug Crash Recovery
+            Crash Recovery &amp; Checkpoint Ledger
           </h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            Terminate the worker mid-step, reload the browser tab to verify persistence, and resume
-            without opening duplicate pull requests.
+            Real atomic checkpoint persistence and idempotency lock state reported by the external
+            worker process.
           </p>
         </div>
 
@@ -69,20 +69,16 @@ function CrashRecoveryPage() {
           type="button"
           variant="outline"
           size="sm"
-          onClick={() => window.location.reload()}
+          onClick={() => void refreshNow()}
           className="gap-1.5 self-start sm:self-auto"
         >
           <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-          Reload Page to Verify Persistence
+          Re-read Runner State
         </Button>
       </div>
 
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
-        <PullThePlugSimulator
-          state={runState}
-          onPullThePlug={pullThePlug}
-          onResumeFromCheckpoint={resume}
-        />
+        <PullThePlugSimulator state={runState} />
 
         <Card className="border-border bg-card shadow-none">
           <CardHeader className="border-b border-border pb-4">
@@ -104,45 +100,51 @@ function CrashRecoveryPage() {
           </CardHeader>
 
           <CardContent className="space-y-4 pt-4">
-            <ul className="divide-y divide-border rounded-md border border-border bg-terminal">
-              {runState.tasks.map((task) => {
-                const locked = runState.checkpoints.some(
-                  (c) => c.taskId === task.id && c.externalSideEffectDone,
-                );
-                return (
-                  <li
-                    key={task.id}
-                    className="flex flex-col justify-between gap-2 px-3.5 py-2.5 text-xs sm:flex-row sm:items-center"
-                  >
-                    <div className="min-w-0 space-y-0.5">
-                      <div className="font-mono font-semibold text-foreground">
-                        {task.idempotencyKey}
+            {runState.tasks.length === 0 ? (
+              <div className="rounded-md border border-dashed border-border bg-terminal/60 px-4 py-8 text-center text-xs text-muted-foreground">
+                No tasks discovered yet. Keys register once the Scout agent indexes real findings.
+              </div>
+            ) : (
+              <ul className="divide-y divide-border rounded-md border border-border bg-terminal">
+                {runState.tasks.map((task) => {
+                  const locked = runState.checkpoints.some(
+                    (c) => c.taskId === task.id && c.externalSideEffectDone,
+                  );
+                  return (
+                    <li
+                      key={task.id}
+                      className="flex flex-col justify-between gap-2 px-3.5 py-2.5 text-xs sm:flex-row sm:items-center"
+                    >
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="font-mono font-semibold text-foreground">
+                          {task.idempotencyKey}
+                        </div>
+                        <div className="truncate font-mono text-[11px] text-muted-foreground">
+                          {task.branchName}
+                        </div>
                       </div>
-                      <div className="truncate font-mono text-[11px] text-muted-foreground">
-                        {task.branchName}
+                      <div className="shrink-0">
+                        {task.outcome === "pr_opened" ? (
+                          <span className="inline-flex items-center gap-1 font-mono text-[11px] text-signal-pass">
+                            <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                            {task.prNumber ? `PR #${task.prNumber} locked` : "PR locked"}
+                          </span>
+                        ) : locked ? (
+                          <span className="inline-flex items-center gap-1 font-mono text-[11px] text-primary">
+                            <ShieldCheck className="h-3 w-3" aria-hidden="true" />
+                            Branch write locked
+                          </span>
+                        ) : (
+                          <span className="font-mono text-[11px] text-muted-foreground">
+                            {task.outcome === "skipped" ? "Excluded" : "Pending"}
+                          </span>
+                        )}
                       </div>
-                    </div>
-                    <div className="shrink-0">
-                      {task.outcome === "pr_opened" ? (
-                        <span className="inline-flex items-center gap-1 font-mono text-[11px] text-signal-pass">
-                          <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
-                          PR #{task.prNumber} locked
-                        </span>
-                      ) : locked ? (
-                        <span className="inline-flex items-center gap-1 font-mono text-[11px] text-primary">
-                          <ShieldCheck className="h-3 w-3" aria-hidden="true" />
-                          Branch write locked
-                        </span>
-                      ) : (
-                        <span className="font-mono text-[11px] text-muted-foreground">
-                          {task.outcome === "skipped" ? "Excluded" : "Pending"}
-                        </span>
-                      )}
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
 
             <div className="rounded-md border border-border bg-terminal/55 px-3.5 py-3 font-mono text-[11px] text-muted-foreground">
               Last persisted commit:{" "}
@@ -156,21 +158,17 @@ function CrashRecoveryPage() {
 
       <Card className="border-border bg-card shadow-none">
         <CardHeader className="border-b border-border pb-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <CardTitle className="text-sm font-semibold text-foreground">
-                Durable Checkpoint Ledger ({runState.checkpoints.length})
-              </CardTitle>
-              <p className="mt-0.5 text-xs text-muted-foreground">
-                Expand any row to inspect its serialized atomic JSON checkpoint payload.
-              </p>
-            </div>
-          </div>
+          <CardTitle className="text-sm font-semibold text-foreground">
+            Durable Checkpoint Ledger ({runState.checkpoints.length})
+          </CardTitle>
+          <p className="mt-0.5 text-xs text-muted-foreground">
+            Expand any row to inspect its serialized atomic JSON checkpoint payload.
+          </p>
         </CardHeader>
         <CardContent className="pt-2">
           {reversedCheckpoints.length === 0 ? (
             <div className="rounded-md border border-dashed border-border bg-terminal/60 px-4 py-8 text-center text-xs text-muted-foreground">
-              No checkpoints recorded yet. Start or step the shift to record checkpoints.
+              No checkpoints recorded yet. Run the external worker to populate the ledger.
             </div>
           ) : (
             <Table>
@@ -242,7 +240,7 @@ function CrashRecoveryPage() {
                                 size="sm"
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  handleCopyJson(chk);
+                                  void handleCopyJson(chk);
                                 }}
                                 className="h-7 gap-1.5 text-[11px]"
                               >

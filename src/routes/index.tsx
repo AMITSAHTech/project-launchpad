@@ -6,17 +6,17 @@ import {
   GitPullRequest,
   Lock,
   Moon,
-  Pause,
-  Play,
   ShieldAlert,
   ShieldCheck,
+  Terminal,
+  Wifi,
+  WifiOff,
 } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
 import { Button } from "@/components/ui/button";
-import { PIPELINE_STAGES } from "@/lib/mock-run-data";
-import type { PipelineStageId } from "@/lib/types";
+import { PIPELINE_STAGES } from "@/lib/pipeline-stages";
 import { useMission } from "@/lib/use-mission";
 import { cn } from "@/lib/utils";
 
@@ -27,153 +27,61 @@ export const Route = createFileRoute("/")({
       {
         name: "description",
         content:
-          "Autonomous overnight remediation that scouts SonarQube issues, isolates single-file fixes on branches, verifies quality gates, and recovers cleanly from mid-run crashes.",
+          "Production multi-agent remediation runtime powered by Omega (@future-agi/omega-core), headless Tirion CLI, and SonarQube Cloud quality gates.",
       },
     ],
   }),
   component: LandingPage,
 });
 
-const STAGE_PREVIEW_DETAILS: Record<
-  PipelineStageId,
+const ARCHITECTURE_VIEWS = [
   {
-    command: string;
-    artifact: string;
-    statusLabel: string;
-    tone: "pass" | "active" | "warn";
-  }
-> = {
-  schedule: {
-    command: "night-crew run --window 6h --budget-cap 6.00",
-    artifact: "run_id: run-20261218-01 · branch guard: main locked",
-    statusLabel: "Window armed",
-    tone: "active",
-  },
-  scout: {
-    command: "sonar-scout fetch --types CODE_SMELL,BUG,FLAKY_TEST",
-    artifact: "5 findings indexed across billing, webhook, csv, cron, auth",
-    statusLabel: "5 candidates",
-    tone: "active",
-  },
-  planner: {
-    command: "scope-planner rank --exclude 'src/auth/**,src/payments/**'",
-    artifact: "4 low-risk tasks queued · 1 auth boundary task skipped safely",
-    statusLabel: "Scope locked",
-    tone: "pass",
-  },
-  tirion: {
-    command: "tirion patch --branch fix/sonar-s3776-invoice-calculator --single-file",
-    artifact: "applied +18 / -27 lines in src/billing/invoice-calculator.ts",
-    statusLabel: "Isolated diff",
-    tone: "active",
-  },
-  verifier: {
-    command: "vitest run && sonar-scanner -Dsonar.branch.name=fix/sonar-s3776",
-    artifact: "14/14 unit tests pass · complexity 19 -> 8 · Quality Gate OK",
-    statusLabel: "Gate OK",
-    tone: "pass",
-  },
-  reporter: {
-    command: "gh pr create --base main --head fix/sonar-s3776-invoice-calculator",
-    artifact: "idempotency lock saved -> PR #101 ready for morning triage",
-    statusLabel: "PR #101 opened",
-    tone: "pass",
-  },
-};
-
-const DIFF_SHOWCASE_ITEMS = [
-  {
-    id: "diff-pr-101",
-    tab: "PR #101 · Single-File Fix",
-    badge: "GATE: OK",
+    id: "worktree",
+    tab: "Branch Isolation",
+    badge: "POLICY ENFORCED",
     badgeTone: "pass" as const,
-    branch: "fix/sonar-s3776-invoice-calculator",
-    filePath: "src/billing/invoice-calculator.ts",
+    heading: "Isolated Git Worktrees Per Task",
     summary:
-      "Cognitive complexity reduced from 19 to 8 by extracting applyTierDiscount(). Branch verified against Vitest and SonarQube.",
-    idempotencyKey: "run-20261218-01:task-01:pr",
-    lockNote: "External write locked after PR #101 creation — safe across crash restarts.",
+      "Each remediation task checks out a dedicated night-shift/* branch inside an isolated git worktree directory. The base branch is guarded and never modified directly.",
     lines: [
-      {
-        kind: "context",
-        text: "@@ -138,14 +138,9 @@ export function calculateInvoiceTotal(invoice: Invoice) {",
-      },
-      {
-        kind: "remove",
-        text: "-  if (invoice.tier === 'enterprise' && invoice.annual && !invoice.exempt) {",
-      },
-      {
-        kind: "remove",
-        text: "-    if (invoice.subtotal > 5000) discount = invoice.subtotal * 0.14;",
-      },
-      {
-        kind: "remove",
-        text: "-    else if (invoice.subtotal > 1000) discount = invoice.subtotal * 0.08;",
-      },
-      { kind: "remove", text: "-  }" },
-      { kind: "add", text: "+  const discount = applyTierDiscount(invoice);" },
-      { kind: "context", text: "   return roundCurrency(invoice.subtotal - discount + tax);" },
-      { kind: "add", text: "+}" },
-      { kind: "add", text: "+function applyTierDiscount(invoice: Invoice): number {" },
-      {
-        kind: "add",
-        text: "+  if (invoice.tier !== 'enterprise' || !invoice.annual || invoice.exempt) return 0;",
-      },
-      {
-        kind: "add",
-        text: "+  return invoice.subtotal * (invoice.subtotal > 5000 ? 0.14 : invoice.subtotal > 1000 ? 0.08 : 0);",
-      },
+      "git worktree add -b night-shift/<rule>-<key> runs/worktrees/<taskId> main",
+      "tirion -C <worktreePath> --mode build --access workspace --format result-json",
+      "npm test   # executed strictly inside <worktreePath>",
+      "sonar-scanner -Dsonar.branch.name=night-shift/<rule>-<key>",
+      "gh pr create --base main --head night-shift/<rule>-<key>   # review-only",
     ],
+    footer: "Auto-merge is disabled. A human always reviews diffs and checks before merging.",
   },
   {
-    id: "diff-blocked-auth",
-    tab: "Policy Guard · Protected Auth",
-    badge: "SKIPPED BY POLICY",
+    id: "boundary",
+    tab: "Safety Boundary",
+    badge: "ZERO TOKENS SPENT",
     badgeTone: "warn" as const,
-    branch: "no-branch-created",
-    filePath: "src/auth/jwt-verifier.ts",
+    heading: "Deterministic Path & Rule Exclusions",
     summary:
-      "SonarQube flagged typescript:S5659, but the Scope Planner blocked autonomous modification because authentication paths require direct human review.",
-    idempotencyKey: "run-20261218-01:task-05:blocked",
-    lockNote: "Zero worker tokens spent · zero git worktree created · main untouched.",
+      "Before any worker process launches, the Scope Planner rejects findings touching sensitive paths or outside the allowlisted Sonar rule prefixes.",
     lines: [
-      {
-        kind: "context",
-        text: "policy_rule: protect_critical_paths(['src/auth/**', 'src/payments/**'])",
-      },
-      { kind: "context", text: "target_file: src/auth/jwt-verifier.ts:41 (typescript:S5659)" },
-      { kind: "remove", text: "- autonomous_patch: DENIED (blastRadius = 'blocked')" },
-      { kind: "add", text: "+ escalation_action: logged to Morning Report with manual context" },
-      { kind: "add", text: "+ branch_isolation: bypassed (0 files touched, 0 tokens billed)" },
+      "blocked_paths:  auth, payment, billing, infra, secrets, migrations, .env*",
+      "allowed_rules:  typescript:S*, javascript:S*, python:S*, common-*",
+      "retry_policy:   bounded MAX_RETRIES (default 3) -> escalate to human review",
+      "budget_guard:   hard MODEL_SPEND_CEILING_USD stops new work cleanly",
+      "secret_filter:  ghp_, github_pat_, sk-, sqp_, Bearer tokens redacted in logs",
     ],
+    footer: "Skipped items and retry failures are recorded honestly in runs/morning-report.md.",
   },
 ];
 
 function LandingPage() {
-  const { runState } = useMission();
-  const isRunning = runState.status === "running";
-  const [selectedStageIdx, setSelectedStageIdx] = useState(3);
-  const [autoLoop, setAutoLoop] = useState(true);
-  const [selectedDiffId, setSelectedDiffId] = useState(DIFF_SHOWCASE_ITEMS[0]?.id ?? "diff-pr-101");
-
-  useEffect(() => {
-    if (!autoLoop) return;
-    const timer = window.setInterval(() => {
-      setSelectedStageIdx((prev) => (prev + 1) % PIPELINE_STAGES.length);
-    }, 2600);
-    return () => window.clearInterval(timer);
-  }, [autoLoop]);
+  const { connectionStatus, hasLiveData, runState } = useMission();
+  const [selectedStageIdx, setSelectedStageIdx] = useState(0);
+  const [selectedArchId, setSelectedArchId] = useState(ARCHITECTURE_VIEWS[0]?.id ?? "worktree");
 
   const activeStage = PIPELINE_STAGES[selectedStageIdx] ?? PIPELINE_STAGES[0];
-  const stageDetail = activeStage
-    ? (STAGE_PREVIEW_DETAILS[activeStage.id] ?? STAGE_PREVIEW_DETAILS.schedule)
-    : STAGE_PREVIEW_DETAILS.schedule;
-  const activeDiff =
-    DIFF_SHOWCASE_ITEMS.find((item) => item.id === selectedDiffId) ?? DIFF_SHOWCASE_ITEMS[0];
+  const activeArch =
+    ARCHITECTURE_VIEWS.find((view) => view.id === selectedArchId) ?? ARCHITECTURE_VIEWS[0];
 
   return (
     <div className="min-h-screen bg-background text-foreground">
-      {/* Minimal Top Bar */}
       <header className="sticky top-0 z-30 border-b border-border bg-background/90 backdrop-blur-sm">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3.5 sm:px-6">
           <Link to="/" className="flex items-center gap-2.5">
@@ -191,26 +99,42 @@ function LandingPage() {
               href="#workflow"
               className="text-muted-foreground transition-colors hover:text-foreground"
             >
-              How It Works
+              Architecture
             </a>
             <a
-              href="#isolation"
+              href="#boundaries"
               className="text-muted-foreground transition-colors hover:text-foreground"
             >
-              Branch Proof
+              Safety Model
             </a>
             <a
-              href="#safety"
+              href="#operations"
               className="text-muted-foreground transition-colors hover:text-foreground"
             >
-              Crash Safety
+              Runbooks
             </a>
           </nav>
 
           <div className="flex items-center gap-2.5">
-            <Button asChild variant="ghost" size="sm" className="hidden sm:inline-flex">
-              <Link to="/recovery">Crash Demo</Link>
-            </Button>
+            <span
+              className={cn(
+                "hidden items-center gap-1.5 rounded border px-2 py-1 font-mono text-[11px] sm:inline-flex",
+                connectionStatus === "connected"
+                  ? "border-signal-pass/40 bg-signal-pass/10 text-signal-pass"
+                  : "border-border bg-card text-muted-foreground",
+              )}
+            >
+              {connectionStatus === "connected" ? (
+                <Wifi className="h-3 w-3" aria-hidden="true" />
+              ) : (
+                <WifiOff className="h-3 w-3" aria-hidden="true" />
+              )}
+              {connectionStatus === "connected"
+                ? `Live · ${runState.status}`
+                : connectionStatus === "awaiting_run"
+                  ? "Runner ready"
+                  : "Runner offline"}
+            </span>
             <Button asChild size="sm" className="gap-1.5">
               <Link to="/overview">
                 Open Mission Control
@@ -222,86 +146,65 @@ function LandingPage() {
       </header>
 
       <main>
-        {/* Hero + Interactive 6-Stage Loop Preview */}
         <section className="mx-auto max-w-6xl px-4 pb-16 pt-12 sm:px-6 sm:pt-20 lg:pb-24">
           <div className="grid grid-cols-1 items-center gap-12 lg:grid-cols-[1.1fr_1fr]">
             <div className="min-w-0 space-y-6">
               <h1 className="max-w-xl text-3xl font-semibold leading-tight tracking-tight text-foreground sm:text-5xl sm:leading-[1.12]">
-                Overnight tech-debt cleanup you can actually wake up to.
+                Autonomous overnight tech-debt remediation, built for real repositories.
               </h1>
 
               <p className="max-w-lg text-base leading-relaxed text-muted-foreground">
-                Night Crew pairs SonarQube static analysis with bounded single-file patches on
-                isolated branches. Nothing reaches{" "}
-                <span className="font-mono text-foreground">main</span> until your tests and quality
-                gate pass—and mid-run crashes resume without duplicate pull requests.
+                Night Crew orchestrates <span className="font-mono text-foreground">Omega</span>{" "}
+                multi-agent roles, executes headless{" "}
+                <span className="font-mono text-foreground">tirion</span> edits inside isolated git
+                worktrees, and verifies every change against{" "}
+                <span className="font-mono text-foreground">SonarQube Cloud</span> before opening a
+                review-only pull request.
               </p>
 
               <div className="flex flex-wrap items-center gap-3 pt-1">
                 <Button asChild size="lg" className="gap-2">
                   <Link to="/overview">
-                    {isRunning ? "Return to Live Run" : "Open Mission Control"}
+                    {hasLiveData ? "Open Live Run" : "Open Mission Control"}
                     <ArrowRight className="h-4 w-4" aria-hidden="true" />
                   </Link>
                 </Button>
                 <Button asChild variant="outline" size="lg">
-                  <Link to="/recovery">Try Pull-the-Plug Recovery</Link>
+                  <Link to="/settings">Connect External Runner</Link>
                 </Button>
               </div>
 
               <div className="flex flex-wrap items-center gap-x-6 gap-y-2 border-t border-border pt-5 text-xs text-muted-foreground">
                 <span className="flex items-center gap-1.5">
                   <CheckCircle2 className="h-3.5 w-3.5 text-signal-pass" aria-hidden="true" />
-                  Unweakened Quality Gate
+                  Unchanged Quality Gate
                 </span>
                 <span className="flex items-center gap-1.5">
                   <Lock className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-                  Protected Auth &amp; Infra Paths
+                  Isolated Git Worktrees
                 </span>
                 <span className="flex items-center gap-1.5">
                   <GitPullRequest className="h-3.5 w-3.5 text-foreground" aria-hidden="true" />
-                  Review-Only PRs
+                  No Fabricated Telemetry
                 </span>
               </div>
             </div>
 
-            {/* Live Interactive 6-Stage Loop Preview */}
-            {activeStage && stageDetail ? (
+            {activeStage ? (
               <div className="min-w-0 rounded-lg border border-border bg-card">
                 <div className="flex items-center justify-between gap-3 border-b border-border bg-terminal/65 px-4 py-2.5">
                   <div className="flex items-center gap-2 font-mono text-xs text-foreground">
-                    <span
-                      className={cn(
-                        "h-2 w-2 rounded-full",
-                        autoLoop ? "animate-pulse bg-primary" : "bg-muted-foreground",
-                      )}
-                      aria-hidden="true"
-                    />
-                    <span>6-Stage Overnight Loop</span>
+                    <Terminal className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                    <span>Omega Runtime Pipeline</span>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setAutoLoop((prev) => !prev)}
-                    className="inline-flex cursor-pointer items-center gap-1.5 rounded border border-border bg-background px-2.5 py-1 font-mono text-[11px] text-muted-foreground transition-colors hover:text-foreground"
-                  >
-                    {autoLoop ? (
-                      <>
-                        <Pause className="h-3 w-3" aria-hidden="true" />
-                        Pause Loop
-                      </>
-                    ) : (
-                      <>
-                        <Play className="h-3 w-3" aria-hidden="true" />
-                        Play Loop
-                      </>
-                    )}
-                  </button>
+                  <span className="font-mono text-[11px] text-muted-foreground">
+                    @future-agi/omega-core
+                  </span>
                 </div>
 
-                {/* Stage Selector Strip with layoutId Spring Indicator */}
                 <div
                   role="tablist"
-                  aria-label="Preview pipeline stages"
+                  aria-label="Pipeline architecture stages"
                   className="grid grid-cols-3 gap-1 border-b border-border bg-terminal/40 p-2 sm:grid-cols-6"
                 >
                   {PIPELINE_STAGES.map((stage, idx) => {
@@ -312,10 +215,7 @@ function LandingPage() {
                         type="button"
                         role="tab"
                         aria-selected={isSelected}
-                        onClick={() => {
-                          setAutoLoop(false);
-                          setSelectedStageIdx(idx);
-                        }}
+                        onClick={() => setSelectedStageIdx(idx)}
                         className={cn(
                           "relative cursor-pointer rounded px-2 py-1.5 text-left font-mono text-[11px] transition-colors",
                           isSelected
@@ -360,15 +260,10 @@ function LandingPage() {
                           {activeStage.title}
                         </h2>
                       </div>
-                      <span
-                        className={cn(
-                          "rounded px-2 py-0.5 font-mono text-[11px] font-semibold",
-                          stageDetail.tone === "pass" && "bg-signal-pass/15 text-signal-pass",
-                          stageDetail.tone === "active" && "bg-primary/15 text-primary",
-                          stageDetail.tone === "warn" && "bg-signal-warn/15 text-signal-warn",
-                        )}
-                      >
-                        {stageDetail.statusLabel}
+                      <span className="rounded bg-terminal px-2 py-0.5 font-mono text-[11px] text-muted-foreground">
+                        {hasLiveData && runState.currentStage === activeStage.id
+                          ? "Active now"
+                          : "Live runtime"}
                       </span>
                     </div>
 
@@ -376,13 +271,11 @@ function LandingPage() {
                       {activeStage.description}
                     </p>
 
-                    <div className="space-y-2 rounded-md border border-border bg-terminal p-3.5 font-mono text-[11px] leading-relaxed">
-                      <div className="overflow-x-auto text-muted-foreground">
-                        <span className="text-primary">$</span> {stageDetail.command}
-                      </div>
-                      <div className="border-t border-border/70 pt-2 text-foreground/90">
-                        {stageDetail.artifact}
-                      </div>
+                    <div className="rounded-md border border-border bg-terminal p-3.5 font-mono text-[11px] leading-relaxed text-muted-foreground">
+                      This web dashboard is strictly a read-only operator viewer connected to{" "}
+                      <span className="text-foreground">tech-debt-night-crew</span> via{" "}
+                      <span className="text-primary">GET /run-state</span>. Zero demo data or
+                      browser simulation runs here.
                     </div>
                   </motion.div>
                 </AnimatePresence>
@@ -391,16 +284,15 @@ function LandingPage() {
           </div>
         </section>
 
-        {/* Numbered Overnight Workflow Walkthrough (Editorial Rows) */}
         <section id="workflow" className="border-t border-border bg-card/35 py-16 sm:py-20">
           <div className="mx-auto max-w-6xl px-4 sm:px-6">
             <div className="max-w-2xl space-y-2">
               <h2 className="text-2xl font-semibold tracking-tight text-foreground">
-                Six bounded stages from finding to pull request
+                Six bounded stages from SonarQube finding to pull request
               </h2>
               <p className="text-sm leading-relaxed text-muted-foreground">
-                Each cycle picks one safe single-file target, isolates edits on its own branch, and
-                never moves forward without passing automated tests and SonarQube analysis.
+                The external CLI runtime owns git worktrees, credentials, retries, and atomic
+                checkpointing. This web application strictly reads persisted telemetry.
               </p>
             </div>
 
@@ -428,32 +320,27 @@ function LandingPage() {
           </div>
         </section>
 
-        {/* Branch Isolation & Diff Proof Showcase */}
-        <section id="isolation" className="mx-auto max-w-6xl px-4 py-16 sm:px-6 sm:py-20">
+        <section id="boundaries" className="mx-auto max-w-6xl px-4 py-16 sm:px-6 sm:py-20">
           <div className="grid grid-cols-1 gap-10 lg:grid-cols-[0.9fr_1.1fr] lg:items-start">
             <div className="space-y-4">
               <h2 className="text-2xl font-semibold tracking-tight text-foreground">
-                Branch-isolated diffs and unbreakable path boundaries
+                Engineering boundaries designed for unattended execution
               </h2>
               <p className="text-sm leading-relaxed text-muted-foreground">
-                Every approved task executes inside a dedicated worktree branch and single-file diff
-                budget. Sensitive security paths are filtered out before a single token is spent.
+                Every safety rule is enforced inside the worker runtime itself: protected path
+                rejection, atomic checkpoint writes, idempotent PR checks, and secret redaction.
               </p>
 
-              <div
-                className="flex flex-wrap gap-2 pt-2"
-                role="tablist"
-                aria-label="Diff proof cases"
-              >
-                {DIFF_SHOWCASE_ITEMS.map((item) => {
-                  const active = item.id === selectedDiffId;
+              <div className="flex flex-wrap gap-2 pt-2" role="tablist" aria-label="Safety views">
+                {ARCHITECTURE_VIEWS.map((view) => {
+                  const active = view.id === selectedArchId;
                   return (
                     <button
-                      key={item.id}
+                      key={view.id}
                       type="button"
                       role="tab"
                       aria-selected={active}
-                      onClick={() => setSelectedDiffId(item.id)}
+                      onClick={() => setSelectedArchId(view.id)}
                       className={cn(
                         "relative cursor-pointer rounded-md border border-border px-3 py-2 text-left text-xs font-medium transition-colors",
                         active ? "text-foreground" : "text-muted-foreground hover:text-foreground",
@@ -461,35 +348,23 @@ function LandingPage() {
                     >
                       {active ? (
                         <motion.span
-                          layoutId="landing-diff-tab"
+                          layoutId="landing-arch-tab"
                           transition={{ type: "spring", stiffness: 360, damping: 30 }}
                           className="absolute inset-0 rounded-md bg-accent"
                           aria-hidden="true"
                         />
                       ) : null}
-                      <span className="relative z-10">{item.tab}</span>
+                      <span className="relative z-10">{view.tab}</span>
                     </button>
                   );
                 })}
               </div>
-
-              <div className="flex flex-wrap gap-3 pt-3">
-                <Button asChild variant="outline" size="sm" className="gap-1.5">
-                  <Link to="/pipeline">
-                    Explore Task Queue
-                    <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-                  </Link>
-                </Button>
-                <Button asChild variant="ghost" size="sm">
-                  <Link to="/quality-gate">View Quality Gate Metrics</Link>
-                </Button>
-              </div>
             </div>
 
-            {activeDiff ? (
+            {activeArch ? (
               <AnimatePresence mode="wait" initial={false}>
                 <motion.div
-                  key={activeDiff.id}
+                  key={activeArch.id}
                   initial={{ opacity: 0, y: 4 }}
                   animate={{ opacity: 1, y: 0 }}
                   exit={{ opacity: 0, y: -4 }}
@@ -497,58 +372,39 @@ function LandingPage() {
                   className="min-w-0 rounded-lg border border-border bg-card"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-terminal/70 px-4 py-3 font-mono text-xs">
-                    <span className="flex items-center gap-2 truncate text-foreground">
+                    <span className="flex items-center gap-2 text-foreground">
                       <GitBranch className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden="true" />
-                      <span className="truncate">{activeDiff.branch}</span>
+                      {activeArch.heading}
                     </span>
                     <span
                       className={cn(
                         "shrink-0 rounded px-2 py-0.5 text-[10px] font-semibold",
-                        activeDiff.badgeTone === "pass"
+                        activeArch.badgeTone === "pass"
                           ? "bg-signal-pass/15 text-signal-pass"
                           : "bg-signal-warn/15 text-signal-warn",
                       )}
                     >
-                      {activeDiff.badge}
+                      {activeArch.badge}
                     </span>
                   </div>
 
                   <div className="space-y-4 p-4 sm:p-5">
-                    <div className="space-y-1">
-                      <div className="font-mono text-xs text-primary">{activeDiff.filePath}</div>
-                      <p className="text-xs leading-relaxed text-muted-foreground">
-                        {activeDiff.summary}
-                      </p>
-                    </div>
-
-                    <div className="overflow-x-auto rounded-md border border-border bg-terminal p-3 font-mono text-[11px] leading-relaxed">
-                      {activeDiff.lines.map((line, index) => (
-                        <div
-                          key={`${activeDiff.id}-${index}`}
-                          className={cn(
-                            "whitespace-pre",
-                            line.kind === "remove" && "text-signal-fail",
-                            line.kind === "add" && "text-signal-pass",
-                            line.kind === "context" && "text-muted-foreground",
-                          )}
-                        >
-                          {line.text}
+                    <p className="text-xs leading-relaxed text-muted-foreground">
+                      {activeArch.summary}
+                    </p>
+                    <div className="overflow-x-auto rounded-md border border-border bg-terminal p-3 font-mono text-[11px] leading-relaxed text-foreground/90">
+                      {activeArch.lines.map((line) => (
+                        <div key={line} className="whitespace-pre">
+                          {line}
                         </div>
                       ))}
                     </div>
-
                     <div className="flex items-start gap-2 rounded-md border border-border/80 bg-terminal/50 px-3 py-2.5 text-[11px] text-muted-foreground">
                       <ShieldAlert
                         className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary"
                         aria-hidden="true"
                       />
-                      <div>
-                        <span className="font-mono text-foreground">
-                          {activeDiff.idempotencyKey}
-                        </span>
-                        {" — "}
-                        {activeDiff.lockNote}
-                      </div>
+                      <span>{activeArch.footer}</span>
                     </div>
                   </div>
                 </motion.div>
@@ -557,101 +413,43 @@ function LandingPage() {
           </div>
         </section>
 
-        {/* Crash Safety & Honest Boundaries */}
-        <section id="safety" className="border-t border-border bg-card/30 py-16 sm:py-20">
+        <section id="operations" className="border-t border-border bg-card/35 py-16 sm:py-20">
           <div className="mx-auto grid max-w-6xl grid-cols-1 gap-10 px-4 sm:px-6 lg:grid-cols-2 lg:items-start">
             <div className="space-y-4">
               <h2 className="text-2xl font-semibold tracking-tight text-foreground">
-                Designed to survive a sudden power cut at 3:00 AM
+                Start the real worker &amp; attach Mission Control
               </h2>
               <p className="text-sm leading-relaxed text-muted-foreground">
-                Overnight agents fail in predictable ways: hitting rate limits, breaking a test, or
-                getting killed mid-flight. Night Crew writes an atomic checkpoint after every step
-                and checks deterministic idempotency keys before opening any pull request.
+                Run the external Omega + Tirion worker and read-only status server on your host. The
+                dashboard updates live as real checkpoints, test outputs, and pull requests commit.
               </p>
-              <div className="pt-2">
-                <Button asChild variant="outline" className="gap-2">
-                  <Link to="/recovery">
-                    Inspect Crash Recovery Bench
-                    <ArrowRight className="h-4 w-4" aria-hidden="true" />
+              <div className="flex flex-wrap gap-3 pt-1">
+                <Button asChild>
+                  <Link to="/overview">
+                    Open Workspace
+                    <ArrowRight className="ml-1.5 h-4 w-4" aria-hidden="true" />
                   </Link>
+                </Button>
+                <Button asChild variant="outline">
+                  <Link to="/recovery">Crash Recovery Runbook</Link>
                 </Button>
               </div>
             </div>
 
-            <ul className="divide-y divide-border rounded-lg border border-border bg-card">
-              <li className="flex items-start gap-3 p-4">
-                <ShieldCheck
-                  className="mt-0.5 h-4 w-4 shrink-0 text-signal-pass"
-                  aria-hidden="true"
-                />
-                <div>
-                  <div className="text-sm font-semibold text-foreground">
-                    Bounded Retries &amp; Honest Escalation
-                  </div>
-                  <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                    If a fix fails verification within the retry budget, it escalates to Needs Human
-                    Review instead of forcing a green check or modifying main.
-                  </p>
-                </div>
-              </li>
-              <li className="flex items-start gap-3 p-4">
-                <Lock className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
-                <div>
-                  <div className="text-sm font-semibold text-foreground">
-                    Protected Security Boundaries
-                  </div>
-                  <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                    Authentication, payment, and infrastructure paths are excluded automatically by
-                    the scope planner before any edit runs.
-                  </p>
-                </div>
-              </li>
-              <li className="flex items-start gap-3 p-4">
-                <GitPullRequest
-                  className="mt-0.5 h-4 w-4 shrink-0 text-foreground"
-                  aria-hidden="true"
-                />
-                <div>
-                  <div className="text-sm font-semibold text-foreground">
-                    Zero Duplicate Pull Requests
-                  </div>
-                  <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                    Restarting after a kill checks already-locked external writes so completed
-                    branches and PRs are never recreated.
-                  </p>
-                </div>
-              </li>
-            </ul>
-          </div>
-        </section>
-
-        {/* Bottom Workspace Entry */}
-        <section className="border-t border-border bg-card/45 py-14">
-          <div className="mx-auto flex max-w-6xl flex-col items-start justify-between gap-6 px-4 sm:flex-row sm:items-center sm:px-6">
-            <div>
-              <h2 className="text-xl font-semibold tracking-tight text-foreground">
-                Inspect the live workspace
-              </h2>
-              <p className="mt-1 text-sm text-muted-foreground">
-                Step through the remediation queue, trigger a crash mid-step, and export the morning
-                evidence bundle.
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center gap-3">
-              <Button asChild size="lg" className="gap-2">
-                <Link to="/overview">
-                  Open Mission Control
-                  <ArrowRight className="h-4 w-4" aria-hidden="true" />
-                </Link>
-              </Button>
-              <Button asChild variant="outline" size="lg">
-                <Link to="/recovery">Open Crash Bench</Link>
-              </Button>
-              <Button asChild variant="ghost" size="lg">
-                <Link to="/report">View Morning Report</Link>
-              </Button>
-            </div>
+            <pre className="overflow-x-auto rounded-lg border border-border bg-terminal p-5 font-mono text-xs leading-relaxed text-foreground">
+              {[
+                "# 1. Start the read-only dashboard feed",
+                "cd tech-debt-night-crew",
+                "npm run status-server",
+                "",
+                "# 2. Launch the autonomous 6+ hour Omega worker",
+                "npm run long-run",
+                "",
+                "# 3. Verify real crash recovery mid-task",
+                "# Stop the process cleanly or forcefully, then restart:",
+                "npm run long-run",
+              ].join("\n")}
+            </pre>
           </div>
         </section>
       </main>

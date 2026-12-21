@@ -12,6 +12,8 @@ export type SonarSeverity = "BLOCKER" | "CRITICAL" | "MAJOR" | "MINOR";
 
 export type RunStatus = "idle" | "running" | "paused" | "crashed" | "completed";
 
+export type RunnerConnectionStatus = "connecting" | "connected" | "awaiting_run" | "unreachable";
+
 export interface PipelineStageDefinition {
   id: PipelineStageId;
   title: string;
@@ -59,7 +61,6 @@ export interface RemediationTask {
   idempotencyKey: string;
   attemptCount: number;
   maxAttempts: number;
-  willFailGate?: boolean;
   outcome: TaskOutcome;
   prNumber?: number;
   prUrl?: string;
@@ -71,8 +72,8 @@ export interface RemediationTask {
 }
 
 export interface SonarMetricsSnapshot {
-  qualityGateBefore: "FAILED" | "OK";
-  qualityGateAfter: "OK" | "FAILED";
+  qualityGateBefore: "FAILED" | "OK" | "UNKNOWN";
+  qualityGateAfter: "FAILED" | "OK" | "UNKNOWN";
   bugsBefore: number;
   bugsAfter: number;
   codeSmellsBefore: number;
@@ -83,29 +84,32 @@ export interface SonarMetricsSnapshot {
   coveragePercentAfter: number;
   duplicatedLinesDensityBefore: number;
   duplicatedLinesDensityAfter: number;
-  verificationPath: "SonarQube CLI / MCP (Free Tier)" | "Sonar Vortex";
+  verificationPath: string;
 }
 
-export interface CloudConfig {
-  mode: "simulation" | "live";
+export interface RunnerConfig {
+  runnerEndpoint: string;
+  pollIntervalMs: number;
   githubRepo: string;
   sonarProjectKey: string;
   sonarOrg: string;
   verificationPath: "cli_mcp" | "vortex";
-  runnerEndpoint: string;
   budgetCapUsd: number;
   maxRetries: number;
-  githubTokenConfigured: boolean;
-  sonarTokenConfigured: boolean;
 }
 
 export interface RunState {
   runId: string;
+  githubRepo?: string;
+  sonarProjectKey?: string;
+  verificationPath?: string;
+  pid?: number;
+  heartbeatAt?: string;
   status: RunStatus;
   currentStage: PipelineStageId;
   currentTaskIndex: number;
   currentStepIndex: number;
-  simulatedHoursElapsed: number;
+  elapsedHours: number;
   targetHours: number;
   tokensUsed: number;
   estimatedCostUsd: number;

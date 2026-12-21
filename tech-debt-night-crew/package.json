@@ -1,25 +1,31 @@
 {
   "name": "tech-debt-night-crew",
-  "version": "0.1.0",
-  "description": "Night Shift hackathon entry: an Omega-run agent crew that finds, fixes and verifies SonarQube findings overnight, with Tirion doing the code changes and nothing merged until the quality gate passes.",
+  "version": "1.0.0",
+  "description": "Autonomous overnight remediation runtime powered by Omega (@future-agi/omega-core), headless Tirion CLI, and SonarQube Cloud quality gates.",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=22.18.0" },
+  "engines": {
+    "node": ">=22.18.0"
+  },
   "scripts": {
+    "doctor": "tsx src/scripts/checkReadiness.ts",
+    "test:recovery": "tsx src/scripts/verifyCrashRecovery.ts",
     "dry-run": "tsx src/scripts/runDry.ts",
     "long-run": "tsx src/orchestrator.ts",
+    "status-server": "tsx src/statusServer.ts",
     "build": "tsc -p .",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "node --import tsx --test test/*.test.ts"
   },
   "dependencies": {
     "@future-agi/omega": "^1.0.1",
     "@future-agi/omega-core": "^1.0.1",
-    "@future-agi/omega-sdk": "^1.0.1",
-    "@future-agi/omega-memory": "^1.0.1"
+    "@future-agi/omega-memory": "^1.0.1",
+    "@future-agi/omega-sdk": "^1.0.1"
   },
   "devDependencies": {
-    "typescript": "^5.6.0",
+    "@types/node": "^22.10.0",
     "tsx": "^4.19.0",
-    "@types/node": "^22.10.0"
+    "typescript": "^5.6.0"
   }
 }

@@ -6,7 +6,7 @@ import { toast } from "sonner";
 
 import { MorningReportCard } from "@/components/dashboard/MorningReportCard";
 import { Button } from "@/components/ui/button";
-import { buildNightShiftLogText, buildRunSummaryJson } from "@/lib/runner-engine";
+import { buildNightShiftLogText, buildRunSummaryJson } from "@/lib/runner-client";
 import { useMission } from "@/lib/use-mission";
 import { cn } from "@/lib/utils";
 
@@ -35,12 +35,13 @@ function MorningReportPage() {
 
   const markdownReport = [
     `# Morning Report — ${runState.runId}`,
-    `- Repository: ${config.githubRepo}`,
-    `- Mode: ${config.mode}`,
-    `- Overnight Window: ${runState.simulatedHoursElapsed.toFixed(2)}h / ${runState.targetHours.toFixed(1)}h`,
+    `- Repository: ${runState.githubRepo || config.githubRepo || "not configured"}`,
+    `- SonarQube Project: ${runState.sonarProjectKey || config.sonarProjectKey || "not configured"}`,
+    `- Status: ${runState.status}`,
+    `- Overnight Window: ${runState.elapsedHours.toFixed(2)}h / ${runState.targetHours.toFixed(1)}h`,
     `- Quality Gate: ${runState.metrics.qualityGateBefore} -> ${runState.metrics.qualityGateAfter}`,
     `- Crash Recoveries: ${runState.crashCount} (Duplicate PRs Prevented: ${runState.duplicatePrsPrevented})`,
-    `- Spend: $${runState.estimatedCostUsd.toFixed(2)} / $${runState.budgetCapUsd.toFixed(2)}`,
+    `- Spend: $${runState.estimatedCostUsd.toFixed(4)} / $${runState.budgetCapUsd.toFixed(2)}`,
     "",
     "## Verified Pull Requests (Ready for Review)",
     ...(runState.tasks.filter((t) => t.outcome === "pr_opened").length
@@ -48,7 +49,7 @@ function MorningReportPage() {
           .filter((t) => t.outcome === "pr_opened")
           .map(
             (t) =>
-              `- PR #${t.prNumber}: ${t.rule} (${t.filePath}) — ${t.title} [${t.prUrl ?? t.branchName}]`,
+              `- PR ${t.prNumber ? `#${t.prNumber}` : "opened"}: ${t.rule} (${t.filePath}) — ${t.title} [${t.prUrl ?? t.branchName}]`,
           )
       : ["- None opened yet."]),
     "",

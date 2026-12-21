@@ -1,44 +1,82 @@
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
 import { promises as fs } from "node:fs";
 import path from "node:path";
-import type { VerificationResult, WorkerResult } from "../types.js";
-import { triggerAnalysis, fetchOpenIssues, qualityGatePasses } from "../lib/sonarqube.js";
+import { buildSanitizedChildEnv, runCommand } from "../lib/exec.js";
+import { redactSecrets } from "../lib/logger.js";
+import { fetchOpenIssues, qualityGatePasses, triggerAnalysis } from "../lib/sonarqube.js";
+import type { VerificationResult, WorkerConfig, WorkerResult } from "../types.js";
 
-const run = promisify(execFile);
-
-// FR-5: run tests, trigger a fresh SonarQube analysis, and read back
-// issues + the quality gate. A task only "passes" if every one of these
-// is independently true - never let a task succeed on partial evidence
-// (SRS section 2.4: the gate must genuinely pass, never be weakened or
-// worked around).
-export async function verify(worker: WorkerResult, testCommand: string[]): Promise<VerificationResult> {
-  const testOutputPath = path.join("runs", "test-results", `${worker.taskId}.log`);
-  let testsPassed = true;
-
-  try {
-    const { stdout } = await run(testCommand[0], testCommand.slice(1));
-    await writeLog(testOutputPath, stdout);
-  } catch (err) {
-    testsPassed = false;
-    const execErr = err as { stdout?: string };
-    await writeLog(testOutputPath, execErr.stdout ?? String(err));
+/**
+ * Independent verifier agent.
+ * Executes the target repository's test suite inside the isolated worktree with a sanitized
+ * environment (no worker tokens inherited), triggers a fresh SonarQube analysis against the
+ * fix branch, and checks the unchanged branch quality gate.
+ */
+export async function verify(
+  worker: WorkerResult,
+  config: WorkerConfig,
+): Promise<VerificationResult> {
+  const testResultsDir = path.resolve(config.runsDir, "test-results");
+  await fs.mkdir(testResultsDir, { recursive: true });
+  const safeTaskId = worker.taskId.replace(/[^a-zA-Z0-9_-]/g, "_");
+  const testOutputPath = path.resolve(testResultsDir, `${safeTaskId}.log`);
+  if (!testOutputPath.startsWith(testResultsDir + path.sep)) {
+    throw new Error(`Refusing test log path outside test-results directory: ${safeTaskId}`);
   }
 
-  const analysisOutput = await triggerAnalysis();
-  const [newIssues, qualityGatePassed] = await Promise.all([fetchOpenIssues(), qualityGatePasses()]);
+  const [testBin, ...testArgs] = config.testCommand;
+  const testExec = await runCommand(testBin ?? "npm", testArgs.length > 0 ? testArgs : ["test"], {
+    cwd: worker.worktreePath,
+    timeoutMs: 300_000,
+    env: buildSanitizedChildEnv({ CI: "true" }),
+  });
+
+  const testsPassed = testExec.exitCode === 0;
+  const combinedTestLog = redactSecrets(
+    [
+      `$ ${config.testCommand.join(" ")} (cwd=${worker.worktreePath})`,
+      `exit_code=${testExec.exitCode}`,
+      "",
+      testExec.stdout,
+      testExec.stderr,
+    ].join("\n"),
+  );
+  await fs.writeFile(testOutputPath, combinedTestLog, "utf8");
+
+  if (!config.sonarToken || !config.sonarProjectKey) {
+    return {
+      taskId: worker.taskId,
+      testsPassed,
+      testOutputPath,
+      sonarAnalysisRef: "SonarQube Cloud unconfigured (set SONARQUBE_TOKEN and SONARQUBE_PROJECT_KEY).",
+      qualityGatePassed: false,
+      newIssues: [],
+    };
+  }
+
+  const analysis = await triggerAnalysis(worker.worktreePath, worker.branch, config);
+  if (!analysis.ok) {
+    return {
+      taskId: worker.taskId,
+      testsPassed,
+      testOutputPath,
+      sonarAnalysisRef: `Scanner exited non-zero: ${analysis.output.slice(0, 350)}`,
+      qualityGatePassed: false,
+      newIssues: [],
+    };
+  }
+
+  const [newIssues, qualityGatePassed] = await Promise.all([
+    fetchOpenIssues(config, worker.branch),
+    qualityGatePasses(config, worker.branch),
+  ]);
 
   return {
     taskId: worker.taskId,
     testsPassed,
     testOutputPath,
-    sonarAnalysisRef: analysisOutput.slice(0, 400),
+    sonarAnalysisRef: analysis.output.slice(0, 400),
+    ...(analysis.analysisUrl ? { sonarAnalysisUrl: analysis.analysisUrl } : {}),
     qualityGatePassed,
     newIssues,
   };
-}
-
-async function writeLog(filePath: string, content: string): Promise<void> {
-  await fs.mkdir(path.dirname(filePath), { recursive: true });
-  await fs.writeFile(filePath, content, "utf8");
 }

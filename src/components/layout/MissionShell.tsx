@@ -9,14 +9,11 @@ import {
   LayoutDashboard,
   Menu,
   Moon,
-  Pause,
-  Play,
-  PowerOff,
-  RotateCcw,
+  RefreshCw,
   Settings2,
   ShieldCheck,
-  SkipForward,
   Terminal,
+  Wifi,
   WifiOff,
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
@@ -43,7 +40,7 @@ interface NavItem {
 }
 
 function SidebarNavContent({ onNavigate }: { onNavigate?: () => void }) {
-  const { config, runState } = useMission();
+  const { connectionStatus, hasLiveData, runState } = useMission();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
 
   const prsOpened = runState.tasks.filter((t) => t.outcome === "pr_opened").length;
@@ -58,14 +55,14 @@ function SidebarNavContent({ onNavigate }: { onNavigate?: () => void }) {
       to: "/overview",
       label: "Overview",
       icon: LayoutDashboard,
-      ...(runState.status === "running" ? { badge: "LIVE" } : {}),
+      ...(hasLiveData && runState.status === "running" ? { badge: "LIVE" } : {}),
       badgeTone: "active",
     },
     {
       to: "/pipeline",
       label: "Task Queue",
       icon: GitBranch,
-      badge: `${processed}/${actionable}`,
+      badge: actionable > 0 ? `${processed}/${actionable}` : "0",
       badgeTone: "default",
     },
     {
@@ -80,7 +77,11 @@ function SidebarNavContent({ onNavigate }: { onNavigate?: () => void }) {
       label: "Quality Gate",
       icon: ShieldCheck,
       badge: runState.metrics.qualityGateAfter,
-      badgeTone: gatePassed ? "pass" : "warn",
+      badgeTone: gatePassed
+        ? "pass"
+        : runState.metrics.qualityGateAfter === "FAILED"
+          ? "warn"
+          : "default",
     },
     {
       to: "/logs",
@@ -103,8 +104,18 @@ function SidebarNavContent({ onNavigate }: { onNavigate?: () => void }) {
       to: "/settings",
       label: "Settings",
       icon: Settings2,
-      badge: config.mode === "live" ? "Live" : "Demo",
-      badgeTone: config.mode === "live" ? "pass" : "default",
+      badge:
+        connectionStatus === "connected"
+          ? "Live"
+          : connectionStatus === "awaiting_run"
+            ? "Ready"
+            : "Offline",
+      badgeTone:
+        connectionStatus === "connected"
+          ? "pass"
+          : connectionStatus === "awaiting_run"
+            ? "warn"
+            : "default",
     },
   ];
 
@@ -183,7 +194,7 @@ function SidebarNavContent({ onNavigate }: { onNavigate?: () => void }) {
             <div className="truncate text-sm font-semibold tracking-tight text-foreground">
               Night Crew
             </div>
-            <div className="truncate text-[11px] text-muted-foreground">Back to Landing</div>
+            <div className="truncate text-[11px] text-muted-foreground">Omega · Tirion · Sonar</div>
           </div>
         </Link>
 
@@ -196,7 +207,7 @@ function SidebarNavContent({ onNavigate }: { onNavigate?: () => void }) {
       <div className="border-t border-border/80 pt-3 text-xs text-muted-foreground">
         <div className="font-medium text-foreground">Branch-Isolated Policy</div>
         <p className="mt-1 text-[11px] leading-relaxed">
-          All changes stay on review branches. Main is never modified automatically.
+          All patches run in isolated git worktrees. Base branch is never modified automatically.
         </p>
       </div>
     </div>
@@ -204,31 +215,28 @@ function SidebarNavContent({ onNavigate }: { onNavigate?: () => void }) {
 }
 
 export function MissionShell({ children }: { children: ReactNode }) {
-  const {
-    config,
-    runState,
-    liveReachable,
-    startOrToggle,
-    stepOnce,
-    pullThePlug,
-    resume,
-    reset,
-    saveConfig,
-  } = useMission();
+  const { config, runState, connectionStatus, connectionError, hasLiveData, refreshNow } =
+    useMission();
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const pathname = useRouterState({ select: (s) => s.location.pathname });
 
-  // Render the dedicated public landing page without the operational workspace chrome.
   if (pathname === "/") {
     return <>{children}</>;
   }
 
-  const progressPct = Math.min(
-    100,
-    Math.round((runState.simulatedHoursElapsed / runState.targetHours) * 100),
-  );
-  const canCrash = runState.status === "running" || runState.status === "paused";
+  const progressPct =
+    runState.targetHours > 0
+      ? Math.min(100, Math.round((runState.elapsedHours / runState.targetHours) * 100))
+      : 0;
   const isCrashed = runState.status === "crashed";
+  const repoLabel = runState.githubRepo || config.githubRepo || "no repository set";
+
+  const handleRefresh = async () => {
+    setRefreshing(true);
+    await refreshNow();
+    setRefreshing(false);
+  };
 
   return (
     <div className="flex min-h-screen bg-background text-foreground">
@@ -265,74 +273,52 @@ export function MissionShell({ children }: { children: ReactNode }) {
                 <span className="font-mono font-medium text-foreground">{runState.runId}</span>
                 <span className="text-muted-foreground">/</span>
                 <span className="hidden font-mono text-muted-foreground sm:inline">
-                  {config.githubRepo}
+                  {repoLabel}
                 </span>
-                <span className="rounded border border-border bg-terminal px-2 py-0.5 font-mono text-[10px] text-muted-foreground">
-                  {config.mode === "simulation" ? "Simulated Run" : "Live Runner"}
+                <span
+                  className={cn(
+                    "inline-flex items-center gap-1 rounded border px-2 py-0.5 font-mono text-[10px] font-semibold",
+                    connectionStatus === "connected" &&
+                      "border-signal-pass/40 bg-signal-pass/10 text-signal-pass",
+                    connectionStatus === "awaiting_run" &&
+                      "border-primary/40 bg-primary/10 text-primary",
+                    (connectionStatus === "unreachable" || connectionStatus === "connecting") &&
+                      "border-border bg-terminal text-muted-foreground",
+                  )}
+                >
+                  {connectionStatus === "connected" ? (
+                    <Wifi className="h-3 w-3" aria-hidden="true" />
+                  ) : (
+                    <WifiOff className="h-3 w-3" aria-hidden="true" />
+                  )}
+                  {connectionStatus === "connected"
+                    ? "Live Connected"
+                    : connectionStatus === "awaiting_run"
+                      ? "Runner Ready (No Run Yet)"
+                      : connectionStatus === "connecting"
+                        ? "Connecting"
+                        : "Runner Offline"}
                 </span>
               </div>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              {isCrashed ? (
-                <Button
-                  type="button"
-                  size="sm"
-                  onClick={resume}
-                  className="gap-1.5 bg-signal-pass text-primary-foreground hover:bg-signal-pass/90"
-                >
-                  <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                  Resume Checkpoint
-                </Button>
-              ) : (
-                <Button
-                  type="button"
-                  size="sm"
-                  onClick={startOrToggle}
-                  disabled={config.mode === "live"}
-                  className="gap-1.5"
-                >
-                  {runState.status === "running" ? (
-                    <>
-                      <Pause className="h-3.5 w-3.5" aria-hidden="true" />
-                      Pause Shift
-                    </>
-                  ) : (
-                    <>
-                      <Play className="h-3.5 w-3.5" aria-hidden="true" />
-                      {runState.status === "completed" ? "Re-run Shift" : "Start Shift"}
-                    </>
-                  )}
-                </Button>
-              )}
-
               <Button
                 type="button"
                 variant="outline"
                 size="sm"
-                onClick={stepOnce}
-                disabled={isCrashed || runState.status === "completed" || config.mode === "live"}
+                onClick={handleRefresh}
+                disabled={refreshing}
                 className="gap-1.5"
               >
-                <SkipForward className="h-3.5 w-3.5" aria-hidden="true" />
-                Step
+                <RefreshCw
+                  className={cn("h-3.5 w-3.5", refreshing && "animate-spin")}
+                  aria-hidden="true"
+                />
+                {refreshing ? "Refreshing..." : "Refresh Feed"}
               </Button>
-
-              <Button
-                type="button"
-                variant="destructive"
-                size="sm"
-                onClick={pullThePlug}
-                disabled={!canCrash}
-                className="gap-1.5"
-              >
-                <PowerOff className="h-3.5 w-3.5" aria-hidden="true" />
-                Kill Worker
-              </Button>
-
-              <Button type="button" variant="ghost" size="sm" onClick={reset} className="gap-1.5">
-                <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                Reset
+              <Button asChild size="sm" variant="ghost">
+                <Link to="/settings">Configure Runner</Link>
               </Button>
             </div>
           </div>
@@ -344,10 +330,12 @@ export function MissionShell({ children }: { children: ReactNode }) {
                   <Activity
                     className={cn(
                       "h-3.5 w-3.5",
-                      runState.status === "running" && "text-primary",
+                      hasLiveData && runState.status === "running" && "text-primary",
                       runState.status === "crashed" && "text-signal-fail",
                       runState.status === "completed" && "text-signal-pass",
-                      (runState.status === "idle" || runState.status === "paused") &&
+                      (!hasLiveData ||
+                        runState.status === "idle" ||
+                        runState.status === "paused") &&
                         "text-muted-foreground",
                     )}
                     aria-hidden="true"
@@ -355,10 +343,12 @@ export function MissionShell({ children }: { children: ReactNode }) {
                   <span
                     className={cn(
                       "font-semibold uppercase",
-                      runState.status === "running" && "text-primary",
+                      hasLiveData && runState.status === "running" && "text-primary",
                       runState.status === "crashed" && "text-signal-fail",
                       runState.status === "completed" && "text-signal-pass",
-                      (runState.status === "idle" || runState.status === "paused") &&
+                      (!hasLiveData ||
+                        runState.status === "idle" ||
+                        runState.status === "paused") &&
                         "text-foreground",
                     )}
                   >
@@ -369,8 +359,7 @@ export function MissionShell({ children }: { children: ReactNode }) {
                 <span className="tabular-nums text-muted-foreground">
                   Window:{" "}
                   <span className="text-foreground">
-                    {runState.simulatedHoursElapsed.toFixed(2)}h / {runState.targetHours.toFixed(1)}
-                    h
+                    {runState.elapsedHours.toFixed(2)}h / {runState.targetHours.toFixed(1)}h
                   </span>
                 </span>
 
@@ -385,6 +374,12 @@ export function MissionShell({ children }: { children: ReactNode }) {
                   Checkpoints:{" "}
                   <span className="text-foreground">{runState.checkpoints.length}</span>
                 </span>
+
+                {runState.pid ? (
+                  <span className="tabular-nums text-muted-foreground">
+                    PID: <span className="text-foreground">{runState.pid}</span>
+                  </span>
+                ) : null}
               </div>
 
               <div className="flex items-center gap-2.5">
@@ -418,61 +413,48 @@ export function MissionShell({ children }: { children: ReactNode }) {
                   />
                   <div>
                     <div className="font-semibold text-foreground">
-                      Worker Process Terminated Mid-Step ({runState.checkpoints.length} checkpoints
+                      Worker Process Interrupted ({runState.checkpoints.length} checkpoints
                       persisted)
                     </div>
                     <p className="mt-0.5 text-muted-foreground">
-                      Halted at stage{" "}
+                      Last recorded stage{" "}
                       <span className="font-mono text-foreground">{runState.currentStage}</span>.{" "}
                       {runState.checkpoints.at(-1)?.note ??
-                        "Atomic checkpoint persisted for zero-duplicate resumption."}
+                        "Restart npm run long-run inside tech-debt-night-crew to resume safely."}
                     </p>
                   </div>
                 </div>
-                <div className="flex flex-wrap items-center gap-2 shrink-0">
-                  <Button
-                    type="button"
-                    size="sm"
-                    onClick={resume}
-                    className="gap-1.5 bg-signal-pass text-primary-foreground hover:bg-signal-pass/90"
-                  >
-                    <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                    Resume Checkpoint
-                  </Button>
-                  <Button asChild type="button" variant="outline" size="sm">
-                    <Link to="/recovery">Inspect Ledger</Link>
-                  </Button>
-                </div>
+                <Button asChild type="button" variant="outline" size="sm" className="shrink-0">
+                  <Link to="/recovery">Open Recovery Ledger</Link>
+                </Button>
               </motion.div>
             ) : null}
           </AnimatePresence>
 
-          {config.mode === "live" ? (
+          {connectionStatus === "unreachable" ? (
             <div
               role="status"
-              className="mb-6 flex flex-col justify-between gap-3 rounded-lg border border-primary/40 bg-primary/8 p-3.5 text-xs sm:flex-row sm:items-center"
+              className="mb-6 flex flex-col justify-between gap-3 rounded-lg border border-border bg-card p-3.5 text-xs sm:flex-row sm:items-center"
             >
               <div className="flex items-start gap-2.5">
                 <WifiOff className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
                 <div>
                   <div className="font-semibold text-foreground">
-                    Live Runner Mode ({liveReachable ? "Connected" : "Waiting for Local Runner"})
+                    External Status Server Offline
                   </div>
                   <p className="mt-0.5 text-muted-foreground">
-                    Polling{" "}
-                    <span className="font-mono text-foreground">{config.runnerEndpoint}</span>.
-                    Start your external worker or return to Simulated Run mode.
+                    No response from{" "}
+                    <span className="font-mono text-foreground">{config.runnerEndpoint}</span>
+                    {connectionError ? ` (${connectionError})` : ""}. Start the read-only feed with{" "}
+                    <code className="rounded bg-terminal px-1.5 py-0.5 font-mono text-foreground">
+                      npm run status-server
+                    </code>{" "}
+                    inside <span className="font-mono text-foreground">tech-debt-night-crew</span>.
                   </p>
                 </div>
               </div>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => saveConfig({ ...config, mode: "simulation" })}
-                className="shrink-0"
-              >
-                Use Simulated Run
+              <Button asChild type="button" variant="outline" size="sm" className="shrink-0">
+                <Link to="/settings">Runner Settings</Link>
               </Button>
             </div>
           ) : null}

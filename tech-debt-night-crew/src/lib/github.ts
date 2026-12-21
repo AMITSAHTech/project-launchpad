@@ -1,47 +1,67 @@
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
+import { runCommand } from "./exec.js";
 import type { PlannedTask } from "../types.js";
 
-const run = promisify(execFile);
+export interface PullRequestResult {
+  prUrl: string;
+  prNumber?: number;
+  reusedExisting: boolean;
+}
 
-// FR-8 / FR-13: open a reviewable PR, never auto-merge. The orchestrator
-// already checks its own idempotency-key ledger before calling this, but
-// this function adds a second, independent check against GitHub itself
-// (defense in depth) so a second PR is never opened for the same branch
-// even if the in-memory/checkpoint state were somehow out of sync.
-//
-// Requires the GitHub CLI (`gh`) authenticated with a branch-scoped
-// token - see .env.example and SRS section 5 (least-privilege tokens).
-export async function openPullRequest(branch: string, task: PlannedTask, idempotencyKeyValue: string): Promise<string> {
-  try {
-    const { stdout: existing } = await run("gh", ["pr", "list", "--head", branch, "--json", "url", "--jq", ".[0].url"]);
-    if (existing && existing.trim()) return existing.trim();
-  } catch {
-    // No existing PR (or `gh pr list` found nothing) - fall through to create.
+function extractPrNumber(prUrl: string): number | undefined {
+  const match = prUrl.match(/\/pull\/(\d+)/);
+  return match?.[1] ? Number(match[1]) : undefined;
+}
+
+export async function openPullRequest(
+  worktreeDir: string,
+  branch: string,
+  baseBranch: string,
+  task: PlannedTask,
+  idempotencyKeyValue: string,
+): Promise<PullRequestResult> {
+  const existing = await runCommand(
+    "gh",
+    ["pr", "list", "--head", branch, "--state", "all", "--json", "url,number", "--jq", ".[0].url"],
+    { cwd: worktreeDir },
+  );
+
+  const existingUrl = existing.exitCode === 0 ? existing.stdout.trim() : "";
+  if (existingUrl.startsWith("http")) {
+    const num = extractPrNumber(existingUrl);
+    return {
+      prUrl: existingUrl,
+      ...(num !== undefined ? { prNumber: num } : {}),
+      reusedExisting: true,
+    };
   }
 
-  const title = `fix: ${task.finding.rule} in ${task.finding.file}`;
+  const title = `fix(${task.finding.rule}): resolve issue in ${task.finding.file}`;
   const body = [
-    `Automated fix for SonarQube issue ${task.finding.issueKey}.`,
+    `Automated single-issue remediation for SonarQube finding \`${task.finding.issueKey}\`.`,
     "",
-    `Idempotency key: ${idempotencyKeyValue}`,
-    `Risk tier: ${task.riskTier}`,
+    `- Rule: \`${task.finding.rule}\` (${task.finding.severity})`,
+    `- File: \`${task.finding.file}\``,
+    `- Risk tier: \`${task.riskTier}\``,
+    `- Idempotency key: \`${idempotencyKeyValue}\``,
     "",
-    "This PR was opened by the Tech Debt Night Crew and has NOT been merged",
-    "automatically. Please review before merging.",
+    "This pull request was opened by **Tech Debt Night Crew** (Omega + Tirion + SonarQube) and has **not** been auto-merged. Please review the diff and checks before merging.",
   ].join("\n");
 
-  const { stdout } = await run("gh", [
-    "pr",
-    "create",
-    "--title",
-    title,
-    "--body",
-    body,
-    "--head",
-    branch,
-    "--base",
-    "main",
-  ]);
-  return stdout.trim();
+  const created = await runCommand(
+    "gh",
+    ["pr", "create", "--title", title, "--body", body, "--head", branch, "--base", baseBranch],
+    { cwd: worktreeDir },
+  );
+
+  if (created.exitCode !== 0) {
+    throw new Error(`gh pr create failed: ${created.stderr.trim() || created.stdout.trim()}`);
+  }
+
+  const prUrl = created.stdout.trim();
+  const prNumber = extractPrNumber(prUrl);
+  return {
+    prUrl,
+    ...(prNumber !== undefined ? { prNumber } : {}),
+    reusedExisting: false,
+  };
 }

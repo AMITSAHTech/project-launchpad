@@ -1,46 +1,91 @@
 import { randomUUID } from "node:crypto";
-import { scoutRepository } from "../agents/scout.js";
-import { planNextTask } from "../agents/planner.js";
-import { runTirionWorker } from "../agents/tirionWorker.js";
-import { verify } from "../agents/verifier.js";
+import path from "node:path";
+import { loadWorkerConfig } from "../lib/config.js";
+import { commitAndPushBranch, isGitRepository } from "../lib/git.js";
 import { openPullRequest } from "../lib/github.js";
 import { NightShiftLogger } from "../lib/logger.js";
+import { scoutRepository } from "../agents/scout.js";
+import { planTasks } from "../agents/planner.js";
+import { runTirionWorker } from "../agents/tirionWorker.js";
+import { verify } from "../agents/verifier.js";
 
-// Phase 15's milestone: run the whole pipeline once, on one real issue,
-// and confirm it produces a real, reviewable output. No checkpointing or
-// long-run loop here on purpose - that is orchestrator.ts's job.
+/**
+ * Single-task live end-to-end verification run against a real SonarQube Cloud project,
+ * isolated git worktree, headless Tirion CLI, and branch-scoped GitHub PR.
+ */
 async function main(): Promise<void> {
-  const runId = randomUUID();
-  const logger = new NightShiftLogger("runs/night-shift.log");
+  const config = loadWorkerConfig();
+  const runId = `dry-${randomUUID().slice(0, 8)}`;
+  const logger = new NightShiftLogger(path.join(config.runsDir, "dry-run.log"));
 
-  const { findings, gatePassing } = await scoutRepository();
-  console.log(`Found ${findings.length} open issues. Gate currently ${gatePassing ? "passing" : "failing"}.`);
+  if (!(await isGitRepository(config.targetRepoPath))) {
+    throw new Error(`TARGET_REPO_PATH is not a git repository: ${config.targetRepoPath}`);
+  }
 
-  const task = planNextTask(findings);
-  if (!task) {
-    console.log("No safe task found. Nothing to do on this dry run.");
+  const scout = await scoutRepository(config);
+  console.log(
+    `[dry-run] Found ${scout.findings.length} open findings; ${config.baseBranch} gate ${scout.gatePassing ? "OK" : "FAILED"}.`,
+  );
+
+  const plan = planTasks(runId, scout.findings, config.maxRetries, new Set());
+  if (!plan.selected) {
+    console.log("[dry-run] No eligible low/medium-risk task found.");
     return;
   }
-  console.log(`Selected task: ${task.taskId} (${task.finding.rule} in ${task.finding.file})`);
 
-  const branch = `night-shift/${task.taskId}`;
-  const worker = await runTirionWorker(task, branch);
-  console.log(`Tirion finished with exit code ${worker.exitCode}.`);
+  const task = plan.selected;
+  console.log(`[dry-run] Selected ${task.taskId} (${task.finding.rule} in ${task.finding.file})`);
 
-  const verification = await verify(worker, ["npm", "test"]);
-  console.log(`Tests passed: ${verification.testsPassed}. Quality gate passed: ${verification.qualityGatePassed}.`);
+  const worker = await runTirionWorker(task, config);
+  console.log(`[dry-run] Tirion exit=${worker.exitCode}, filesChanged=${worker.filesChanged}`);
 
-  if (verification.testsPassed && verification.qualityGatePassed) {
-    const prUrl = await openPullRequest(branch, task, `${runId}:${task.taskId}`);
-    console.log(`Opened PR: ${prUrl}`);
-    await logger.append({ runId, taskId: task.taskId, agent: "dry-run", action: "complete", result: `PR opened: ${prUrl}`, humanIntervention: "none" });
-  } else {
-    console.log("Verification failed - in a real run this would retry, then escalate to human review.");
-    await logger.append({ runId, taskId: task.taskId, agent: "dry-run", action: "complete", result: "verification failed", humanIntervention: "none" });
+  const verification = await verify(worker, config);
+  console.log(
+    `[dry-run] testsPassed=${verification.testsPassed}, qualityGatePassed=${verification.qualityGatePassed}`,
+  );
+
+  if (verification.testsPassed && verification.qualityGatePassed && worker.filesChanged > 0) {
+    const gitRes = await commitAndPushBranch(
+      worker.worktreePath,
+      task.branchName,
+      config.baseBranch,
+      `fix(${task.finding.rule}): resolve ${task.finding.issueKey}`,
+      task.finding.file,
+    );
+    if (gitRes.pushed) {
+      const pr = await openPullRequest(
+        worker.worktreePath,
+        task.branchName,
+        config.baseBranch,
+        task,
+        task.idempotencyKey,
+      );
+      await logger.append({
+        runId,
+        taskId: task.taskId,
+        agent: "Reporter",
+        severity: "INFO",
+        action: "dry-run-pr",
+        result: `PR ready: ${pr.prUrl}`,
+        humanIntervention: "none",
+      });
+      return;
+    }
+    throw new Error(gitRes.error ?? "Branch push failed.");
   }
+
+  await logger.append({
+    runId,
+    taskId: task.taskId,
+    agent: "Verifier",
+    severity: "WARN",
+    action: "dry-run-incomplete",
+    result: `Verification failed (tests=${verification.testsPassed}, gate=${verification.qualityGatePassed}, files=${worker.filesChanged})`,
+    humanIntervention: "none",
+  });
 }
 
 main().catch((err) => {
-  console.error(err);
+  console.error("[dry-run] Failed:", err);
   process.exit(1);
 });

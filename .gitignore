@@ -20,6 +20,17 @@ dist-ssr
 .wrangler/
 .dev.vars
 
+# Secrets & local runtime state
+.env
+.env.*
+!.env.example
+tech-debt-night-crew/runs/worktrees/
+tech-debt-night-crew/runs/tirion-results/
+tech-debt-night-crew/runs/*.json
+tech-debt-night-crew/runs/morning-report.md
+tech-debt-night-crew/runs/*.tmp
+.playwright-mcp/
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json

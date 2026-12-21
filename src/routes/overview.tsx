@@ -12,7 +12,7 @@ export const Route = createFileRoute("/overview")({
       {
         name: "description",
         content:
-          "Live operational overview for the active overnight remediation shift, task progress, and recent events.",
+          "Live operational overview for the external Omega and Tirion overnight remediation worker.",
       },
     ],
   }),
@@ -68,7 +68,7 @@ function OverviewPage() {
         <Link to="/pipeline" className="block px-5 py-4 transition-colors hover:bg-muted/30">
           <div className="text-xs text-muted-foreground">Overnight Window</div>
           <div className="mt-1.5 font-mono text-2xl font-semibold tabular-nums text-foreground">
-            {runState.simulatedHoursElapsed.toFixed(2)}h
+            {runState.elapsedHours.toFixed(2)}h
           </div>
           <div className="mt-1 inline-flex items-center gap-1 font-mono text-[11px] text-muted-foreground">
             of {runState.targetHours.toFixed(1)}h target · Task Queue
@@ -92,7 +92,7 @@ function OverviewPage() {
         <Link to="/settings" className="block px-5 py-4 transition-colors hover:bg-muted/30">
           <div className="text-xs text-muted-foreground">Spend</div>
           <div className="mt-1.5 font-mono text-2xl font-semibold tabular-nums text-primary">
-            ${runState.estimatedCostUsd.toFixed(2)}
+            ${runState.estimatedCostUsd.toFixed(4)}
           </div>
           <div className="mt-1 inline-flex items-center gap-1 font-mono text-[11px] text-muted-foreground">
             cap ${runState.budgetCapUsd.toFixed(2)} · {runState.tokensUsed.toLocaleString()} tok
@@ -105,7 +105,11 @@ function OverviewPage() {
           <div
             className={cn(
               "mt-1.5 font-mono text-2xl font-semibold",
-              gatePassed ? "text-signal-pass" : "text-primary",
+              gatePassed
+                ? "text-signal-pass"
+                : runState.metrics.qualityGateAfter === "FAILED"
+                  ? "text-primary"
+                  : "text-muted-foreground",
             )}
           >
             {runState.metrics.qualityGateAfter}
@@ -128,20 +132,26 @@ function OverviewPage() {
             <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
           </Link>
         </div>
-        <ul className="divide-y divide-border bg-terminal font-mono text-xs">
-          {recentLogs.map((entry) => (
-            <li
-              key={entry.id}
-              className="flex flex-col gap-1 px-5 py-3 sm:flex-row sm:items-baseline sm:gap-3"
-            >
-              <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">
-                {entry.timestamp}
-              </span>
-              <span className="shrink-0 font-semibold text-primary">[{entry.agent}]</span>
-              <span className="text-foreground/90">{entry.message}</span>
-            </li>
-          ))}
-        </ul>
+        {recentLogs.length === 0 ? (
+          <div className="bg-terminal px-5 py-8 text-center font-mono text-xs text-muted-foreground">
+            No worker events recorded yet. Start tech-debt-night-crew to stream real execution logs.
+          </div>
+        ) : (
+          <ul className="divide-y divide-border bg-terminal font-mono text-xs">
+            {recentLogs.map((entry) => (
+              <li
+                key={entry.id}
+                className="flex flex-col gap-1 px-5 py-3 sm:flex-row sm:items-baseline sm:gap-3"
+              >
+                <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">
+                  {entry.timestamp}
+                </span>
+                <span className="shrink-0 font-semibold text-primary">[{entry.agent}]</span>
+                <span className="text-foreground/90">{entry.message}</span>
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
     </div>
   );

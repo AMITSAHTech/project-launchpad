@@ -5,13 +5,13 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import type { AgentRole, CloudConfig, LogSeverity, RunState } from "@/lib/types";
-import { buildNightShiftLogText, buildRunSummaryJson } from "@/lib/runner-engine";
+import type { AgentRole, LogSeverity, RunState, RunnerConfig } from "@/lib/types";
+import { buildNightShiftLogText, buildRunSummaryJson } from "@/lib/runner-client";
 import { cn } from "@/lib/utils";
 
 interface StreamingTerminalProps {
   state: RunState;
-  config: CloudConfig;
+  config: RunnerConfig;
   logViewportClassName?: string;
 }
 

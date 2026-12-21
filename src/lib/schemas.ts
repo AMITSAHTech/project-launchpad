@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import type { CloudConfig, RunState } from "./types";
+import type { RunState, RunnerConfig } from "@/lib/types";
 
 export const AgentRoleSchema = z.enum([
   "Orchestrator",
@@ -34,6 +34,8 @@ export const SonarSeveritySchema = z.enum(["BLOCKER", "CRITICAL", "MAJOR", "MINO
 
 export const RunStatusSchema = z.enum(["idle", "running", "paused", "crashed", "completed"]);
 
+export const GateVerdictSchema = z.enum(["FAILED", "OK", "UNKNOWN"]);
+
 export const CheckpointRecordSchema = z.object({
   id: z.string().min(1),
   runId: z.string().min(1),
@@ -58,6 +60,18 @@ export const LogEntrySchema = z.object({
   metadata: z.string().optional(),
 });
 
+const HttpUrlSchema = z
+  .string()
+  .url()
+  .refine((value) => {
+    try {
+      const protocol = new URL(value).protocol;
+      return protocol === "https:" || protocol === "http:";
+    } catch {
+      return false;
+    }
+  }, "URL must use http:// or https://");
+
 export const RemediationTaskSchema = z.object({
   id: z.string().min(1),
   sonarKey: z.string().min(1),
@@ -72,12 +86,11 @@ export const RemediationTaskSchema = z.object({
   branchName: z.string().min(1),
   idempotencyKey: z.string().min(1),
   attemptCount: z.number().int().nonnegative(),
-  maxAttempts: z.number().int().min(1).max(5),
-  willFailGate: z.boolean().optional(),
+  maxAttempts: z.number().int().positive(),
   outcome: TaskOutcomeSchema,
   prNumber: z.number().int().positive().optional(),
-  prUrl: z.string().optional(),
-  sonarAnalysisUrl: z.string().optional(),
+  prUrl: HttpUrlSchema.optional(),
+  sonarAnalysisUrl: HttpUrlSchema.optional(),
   diffSummary: z.string().optional(),
   diffLines: z.array(z.string()).optional(),
   failureReason: z.string().optional(),
@@ -85,8 +98,8 @@ export const RemediationTaskSchema = z.object({
 });
 
 export const SonarMetricsSnapshotSchema = z.object({
-  qualityGateBefore: z.enum(["FAILED", "OK"]),
-  qualityGateAfter: z.enum(["OK", "FAILED"]),
+  qualityGateBefore: GateVerdictSchema,
+  qualityGateAfter: GateVerdictSchema,
   bugsBefore: z.number().nonnegative(),
   bugsAfter: z.number().nonnegative(),
   codeSmellsBefore: z.number().nonnegative(),
@@ -97,29 +110,37 @@ export const SonarMetricsSnapshotSchema = z.object({
   coveragePercentAfter: z.number().min(0).max(100),
   duplicatedLinesDensityBefore: z.number().min(0).max(100),
   duplicatedLinesDensityAfter: z.number().min(0).max(100),
-  verificationPath: z.enum(["SonarQube CLI / MCP (Free Tier)", "Sonar Vortex"]),
+  verificationPath: z.string().min(1),
 });
 
-export const CloudConfigSchema = z.object({
-  mode: z.enum(["simulation", "live"]),
-  githubRepo: z.string().includes("/"),
-  sonarProjectKey: z.string().min(1),
-  sonarOrg: z.string().min(1),
+export const RunnerConfigSchema = z.object({
+  runnerEndpoint: z
+    .string()
+    .url()
+    .refine((value) => value.startsWith("http://") || value.startsWith("https://"), {
+      message: "Endpoint must use http:// or https://",
+    }),
+  pollIntervalMs: z.number().int().min(1000).max(60000),
+  githubRepo: z.string(),
+  sonarProjectKey: z.string(),
+  sonarOrg: z.string(),
   verificationPath: z.enum(["cli_mcp", "vortex"]),
-  runnerEndpoint: z.string().min(1),
   budgetCapUsd: z.number().positive(),
-  maxRetries: z.number().int().min(1).max(3),
-  githubTokenConfigured: z.boolean(),
-  sonarTokenConfigured: z.boolean(),
+  maxRetries: z.number().int().min(1).max(5),
 });
 
 export const RunStateSchema = z.object({
   runId: z.string().min(1),
+  githubRepo: z.string().optional(),
+  sonarProjectKey: z.string().optional(),
+  verificationPath: z.string().optional(),
+  pid: z.number().int().positive().optional(),
+  heartbeatAt: z.string().optional(),
   status: RunStatusSchema,
   currentStage: PipelineStageIdSchema,
   currentTaskIndex: z.number().int().nonnegative(),
   currentStepIndex: z.number().int().nonnegative(),
-  simulatedHoursElapsed: z.number().nonnegative(),
+  elapsedHours: z.number().nonnegative(),
   targetHours: z.number().positive(),
   tokensUsed: z.number().nonnegative(),
   estimatedCostUsd: z.number().nonnegative(),
@@ -127,7 +148,7 @@ export const RunStateSchema = z.object({
   crashCount: z.number().int().nonnegative(),
   duplicatePrsPrevented: z.number().int().nonnegative(),
   lastCheckpointAt: z.string().nullable(),
-  startedAt: z.string().min(1),
+  startedAt: z.string(),
   tasks: z.array(RemediationTaskSchema),
   checkpoints: z.array(CheckpointRecordSchema),
   logs: z.array(LogEntrySchema),
@@ -139,7 +160,7 @@ export function parseRunState(payload: unknown): RunState | null {
   return result.success ? (result.data as RunState) : null;
 }
 
-export function parseCloudConfig(payload: unknown): CloudConfig | null {
-  const result = CloudConfigSchema.safeParse(payload);
-  return result.success ? (result.data as CloudConfig) : null;
+export function parseRunnerConfig(payload: unknown): RunnerConfig | null {
+  const result = RunnerConfigSchema.safeParse(payload);
+  return result.success ? (result.data as RunnerConfig) : null;
 }

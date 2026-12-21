@@ -1,20 +1,16 @@
 import { createContext, useContext } from "react";
 
-import type { CloudConfig, RunState } from "@/lib/types";
+import type { RunState, RunnerConfig, RunnerConnectionStatus } from "@/lib/types";
 
 export interface MissionContextValue {
-  config: CloudConfig;
+  config: RunnerConfig;
   runState: RunState;
-  hydrated: boolean;
-  liveReachable: boolean | null;
-  lastLiveSyncAt: string | null;
-  startOrToggle: () => void;
-  stepOnce: () => void;
-  pullThePlug: () => void;
-  resume: () => void;
-  reset: () => void;
-  saveConfig: (nextConfig: CloudConfig) => void;
-  probeLiveRunner: () => Promise<boolean>;
+  connectionStatus: RunnerConnectionStatus;
+  connectionError: string | null;
+  lastSyncedAt: string | null;
+  hasLiveData: boolean;
+  saveConfig: (nextConfig: RunnerConfig) => void;
+  refreshNow: () => Promise<boolean>;
 }
 
 export const MissionContext = createContext<MissionContextValue | null>(null);

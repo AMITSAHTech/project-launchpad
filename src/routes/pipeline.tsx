@@ -34,7 +34,7 @@ const OUTCOME_FILTERS: Array<{ id: "all" | TaskOutcome; label: string }> = [
 function PipelinePage() {
   const { runState } = useMission();
   const [outcomeFilter, setOutcomeFilter] = useState<"all" | TaskOutcome>("all");
-  const [selectedTaskId, setSelectedTaskId] = useState<string>(runState.tasks[0]?.id ?? "task-01");
+  const [selectedTaskId, setSelectedTaskId] = useState<string>("");
 
   const filteredTasks = useMemo(() => {
     if (outcomeFilter === "all") return runState.tasks;
@@ -100,7 +100,9 @@ function PipelinePage() {
           <CardContent className="pt-2">
             {filteredTasks.length === 0 ? (
               <div className="py-10 text-center text-xs text-muted-foreground">
-                No tasks match the selected filter.
+                {runState.tasks.length === 0
+                  ? "No findings discovered yet. Start the external Omega + Tirion worker to populate the queue."
+                  : "No tasks match the selected filter."}
               </div>
             ) : (
               <Table>

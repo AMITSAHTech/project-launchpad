@@ -1,41 +1,125 @@
-import type { ScoutFinding, PlannedTask, RiskTier } from "../types.js";
-
-// FR-3: rank candidates by a fixed, inspectable policy and select exactly
-// one bounded task per cycle. Keep this policy simple and auditable - a
-// judge (or you, at 3am) should be able to read this file and see why a
-// task was picked.
+import { idempotencyKey } from "../lib/idempotency.js";
+import type {
+  PersistedTaskRecord,
+  PlannedTask,
+  RiskTier,
+  ScoutFinding,
+  SonarSeverity,
+} from "../types.js";
 
 const SAFE_RULE_PREFIXES = ["typescript:S", "javascript:S", "python:S", "common-"];
-const RISKY_PATH_PATTERNS = [/auth/i, /payment/i, /billing/i, /infra/i, /secrets?/i];
+const RISKY_PATH_PATTERNS = [
+  /(^|\/)auth(\/|$|\.)/i,
+  /(^|\/)payments?(\/|$|\.)/i,
+  /(^|\/)billing(\/|$|\.)/i,
+  /(^|\/)infra(\/|$|\.)/i,
+  /(^|\/)secrets?(\/|$|\.)/i,
+  /(^|\/)migrations?(\/|$|\.)/i,
+  /(^|\/)(crypto|jwt|oauth|rbac|rls)(\/|$|\.)/i,
+  /(^|\/)integrations\//i,
+  /^\.github\/workflows\//i,
+  /(^|\/)dockerfile/i,
+  /\.sql$/i,
+  /\.env/i,
+];
 
-function riskTierFor(finding: ScoutFinding): RiskTier {
-  if (RISKY_PATH_PATTERNS.some((re) => re.test(finding.file))) return "high";
+const SEVERITY_ORDER: Record<string, number> = {
+  BLOCKER: 0,
+  CRITICAL: 1,
+  MAJOR: 2,
+  MINOR: 3,
+  INFO: 4,
+};
+
+export function riskTierFor(finding: ScoutFinding): RiskTier {
+  const normalized = finding.file.replace(/\\/g, "/");
+  if (RISKY_PATH_PATTERNS.some((re) => re.test(normalized))) return "high";
   if (finding.severity === "BLOCKER" || finding.severity === "CRITICAL") return "medium";
   return "low";
 }
 
-// Deterministic, not random: the same open issue always maps to the same
-// taskId, so a resumed run recognises "I already handled this one"
-// instead of minting a fresh ID and losing the idempotency guarantee.
-function stableTaskId(finding: ScoutFinding): string {
+export function stableTaskId(finding: ScoutFinding): string {
   return `task-${finding.issueKey}`.replace(/[^a-zA-Z0-9_-]/g, "_");
 }
 
-export function planNextTask(findings: ScoutFinding[]): PlannedTask | null {
-  const safe = findings
-    .filter((f) => riskTierFor(f) === "low")
-    .filter((f) => SAFE_RULE_PREFIXES.some((p) => f.rule.startsWith(p)));
+function normalizeSeverity(raw: string): SonarSeverity {
+  if (raw === "BLOCKER" || raw === "CRITICAL" || raw === "MAJOR" || raw === "MINOR") return raw;
+  return "MINOR";
+}
 
-  if (safe.length === 0) return null;
+function slugBranchName(finding: ScoutFinding): string {
+  const ruleSlug = finding.rule.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  const keySlug = finding.issueKey.toLowerCase().replace(/[^a-z0-9]+/g, "").slice(0, 10);
+  return `night-shift/${ruleSlug}-${keySlug}`;
+}
 
-  const bySeverity: Record<string, number> = { BLOCKER: 0, CRITICAL: 1, MAJOR: 2, MINOR: 3, INFO: 4 };
-  const chosen = [...safe].sort((a, b) => (bySeverity[a.severity] ?? 9) - (bySeverity[b.severity] ?? 9))[0];
+export interface PlanResult {
+  selected: PlannedTask | null;
+  taskRecords: PersistedTaskRecord[];
+}
 
-  return {
-    taskId: stableTaskId(chosen),
-    finding: chosen,
-    acceptanceCriteria: `Resolve ${chosen.rule} at ${chosen.file} without introducing new SonarQube issues or failing tests.`,
-    riskTier: "low",
-    attempt: 1,
-  };
+/**
+ * Auditable, deterministic task planner.
+ * Classifies risky/security paths as skipped so autonomous workers never touch auth, payment, or infra code.
+ */
+export function planTasks(
+  runId: string,
+  findings: ScoutFinding[],
+  maxRetries: number,
+  alreadyHandledKeys: Set<string>,
+): PlanResult {
+  const sorted = [...findings].sort(
+    (a, b) => (SEVERITY_ORDER[a.severity] ?? 9) - (SEVERITY_ORDER[b.severity] ?? 9),
+  );
+
+  const taskRecords: PersistedTaskRecord[] = [];
+  let selected: PlannedTask | null = null;
+
+  for (const finding of sorted) {
+    const taskId = stableTaskId(finding);
+    const branchName = slugBranchName(finding);
+    const key = idempotencyKey(runId, taskId, "open-pr");
+    const risk = riskTierFor(finding);
+    const allowedRule = SAFE_RULE_PREFIXES.some((prefix) => finding.rule.startsWith(prefix));
+    const isBlocked = risk === "high" || !allowedRule;
+
+    const skipReason = risk === "high"
+      ? "Protected security or infrastructure boundary. Excluded automatically by planner policy."
+      : !allowedRule
+        ? `Rule prefix "${finding.rule}" is outside the allowed safe automation policy.`
+        : undefined;
+
+    taskRecords.push({
+      id: taskId,
+      sonarKey: finding.issueKey,
+      rule: finding.rule,
+      severity: normalizeSeverity(finding.severity),
+      type: finding.type ?? "CODE_SMELL",
+      filePath: finding.file,
+      line: finding.line ?? 1,
+      title: finding.message,
+      blastRadius: isBlocked ? "blocked" : risk === "medium" ? "medium" : "low",
+      ...(skipReason ? { skipReason } : {}),
+      branchName,
+      idempotencyKey: key,
+      attemptCount: 0,
+      maxAttempts: maxRetries,
+      outcome: isBlocked ? "skipped" : "queued",
+      tokensUsed: 0,
+    });
+
+    if (!selected && !isBlocked && !alreadyHandledKeys.has(key)) {
+      selected = {
+        taskId,
+        finding,
+        acceptanceCriteria: `Resolve ${finding.rule} at ${finding.file} with the smallest safe single-file change, without weakening rules or failing tests.`,
+        riskTier: risk,
+        attempt: 1,
+        branchName,
+        idempotencyKey: key,
+      };
+    }
+  }
+
+  return { selected, taskRecords };
 }

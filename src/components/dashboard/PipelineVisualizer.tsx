@@ -1,7 +1,7 @@
 import { AlertTriangle, CheckCircle2, FileCode2 } from "lucide-react";
 import { motion } from "motion/react";
 
-import { PIPELINE_STAGES } from "@/lib/mock-run-data";
+import { PIPELINE_STAGES } from "@/lib/pipeline-stages";
 import type { PipelineStageId, RunState, StageStatus } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -52,7 +52,7 @@ export function PipelineVisualizer({ state }: PipelineVisualizerProps) {
             </span>
           </div>
           <p className="mt-0.5 text-xs text-muted-foreground">
-            Bounded single-file fixes verified by tests and SonarQube before any pull request opens.
+            Real-time stage progression reported by the external Omega + Tirion worker.
           </p>
         </div>
 
@@ -114,38 +114,17 @@ export function PipelineVisualizer({ state }: PipelineVisualizerProps) {
                       Halted
                     </span>
                   ) : (
-                    <span className="font-mono text-[10px] text-muted-foreground">Queued</span>
+                    <span className="font-mono text-[10px] text-muted-foreground">Idle</span>
                   )}
                 </div>
 
-                <h3 className="mt-2.5 text-sm font-semibold text-foreground">{stage.title}</h3>
-                <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                  {stage.description}
-                </p>
-              </div>
-
-              <div className="mt-3 pt-2 font-mono text-[11px] text-muted-foreground">
-                {stage.agent}
+                <h3 className="mt-3 text-sm font-semibold text-foreground">{stage.title}</h3>
+                <p className="mt-1 font-mono text-[11px] text-muted-foreground">{stage.agent}</p>
               </div>
             </li>
           );
         })}
       </ol>
-
-      {currentTask ? (
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border bg-terminal/70 px-5 py-2.5 text-xs">
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-            <span className="font-medium text-foreground">{currentTask.title}</span>
-            <span className="font-mono text-muted-foreground">{currentTask.branchName}</span>
-          </div>
-          <div className="flex flex-wrap items-center gap-4 font-mono text-[11px] tabular-nums text-muted-foreground">
-            <span>
-              Attempt {currentTask.attemptCount}/{currentTask.maxAttempts}
-            </span>
-            <span>{currentTask.idempotencyKey}</span>
-          </div>
-        </div>
-      ) : null}
     </div>
   );
 }

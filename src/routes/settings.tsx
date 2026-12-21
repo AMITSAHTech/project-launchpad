@@ -14,8 +14,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { DEFAULT_CLOUD_CONFIG } from "@/lib/mock-run-data";
-import type { CloudConfig } from "@/lib/types";
+import { DEFAULT_RUNNER_CONFIG } from "@/lib/empty-state";
+import type { RunnerConfig } from "@/lib/types";
 import { useMission } from "@/lib/use-mission";
 
 export const Route = createFileRoute("/settings")({
@@ -26,8 +26,9 @@ export const Route = createFileRoute("/settings")({
 });
 
 function SettingsPage() {
-  const { config, saveConfig, probeLiveRunner, liveReachable, lastLiveSyncAt } = useMission();
-  const [draft, setDraft] = useState<CloudConfig>(config);
+  const { config, saveConfig, refreshNow, connectionStatus, connectionError, lastSyncedAt } =
+    useMission();
+  const [draft, setDraft] = useState<RunnerConfig>(config);
   const [error, setError] = useState<string | null>(null);
   const [probing, setProbing] = useState(false);
 
@@ -37,12 +38,12 @@ function SettingsPage() {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!draft.githubRepo.includes("/")) {
-      setError("GitHub repository must follow owner/repository format.");
+    if (!/^https?:\/\//.test(draft.runnerEndpoint.trim())) {
+      setError("Runner feed URL must start with http:// or https://.");
       return;
     }
-    if (!draft.sonarProjectKey.trim()) {
-      setError("SonarQube Cloud project key is required.");
+    if (draft.githubRepo.trim() && !draft.githubRepo.includes("/")) {
+      setError("GitHub repository must follow owner/repository format.");
       return;
     }
     if (draft.budgetCapUsd <= 0 || Number.isNaN(draft.budgetCapUsd)) {
@@ -52,19 +53,21 @@ function SettingsPage() {
     setError(null);
     saveConfig({
       ...draft,
-      maxRetries: Math.min(3, Math.max(1, draft.maxRetries)),
+      runnerEndpoint: draft.runnerEndpoint.trim(),
+      pollIntervalMs: Math.min(60000, Math.max(1000, Math.round(draft.pollIntervalMs))),
+      maxRetries: Math.min(5, Math.max(1, Math.round(draft.maxRetries))),
     });
-    toast.success("Settings saved.");
+    toast.success("Runner connection settings saved.");
   };
 
   const handleProbe = async () => {
     setProbing(true);
-    const ok = await probeLiveRunner();
+    const ok = await refreshNow();
     setProbing(false);
     if (ok) {
       toast.success("Runner endpoint responded.");
     } else {
-      toast.error("Runner endpoint unreachable from browser.");
+      toast.error("Runner endpoint unreachable.");
     }
   };
 
@@ -72,11 +75,11 @@ function SettingsPage() {
     <div className="space-y-6">
       <div>
         <h1 className="text-xl font-semibold tracking-tight text-foreground sm:text-2xl">
-          Repository &amp; Runner Settings
+          Runner &amp; Feed Settings
         </h1>
         <p className="mt-1 text-sm text-muted-foreground">
-          Configure target repository, SonarQube Cloud verification path, spend limits, and external
-          worker connection.
+          Connect this read-only dashboard to your external Omega + Tirion worker feed. API keys
+          never enter browser code.
         </p>
       </div>
 
@@ -85,35 +88,48 @@ function SettingsPage() {
           <CardHeader className="border-b border-border pb-4">
             <CardTitle className="flex items-center gap-2 text-sm font-semibold text-foreground">
               <Settings2 className="h-4 w-4 text-primary" aria-hidden="true" />
-              Orchestration Settings
+              Live Feed Connection
             </CardTitle>
           </CardHeader>
           <CardContent className="pt-5">
             <form onSubmit={handleSubmit} className="space-y-4">
+              <div className="space-y-1.5">
+                <Label htmlFor="settings-endpoint" className="text-xs">
+                  External Runner Status URL (GET /run-state)
+                </Label>
+                <div className="flex flex-col gap-2 sm:flex-row">
+                  <Input
+                    id="settings-endpoint"
+                    value={draft.runnerEndpoint}
+                    onChange={(e) =>
+                      setDraft((prev) => ({ ...prev, runnerEndpoint: e.target.value }))
+                    }
+                    placeholder="http://127.0.0.1:8787/run-state"
+                    className="bg-terminal font-mono text-xs"
+                  />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={probing}
+                    onClick={() => void handleProbe()}
+                    className="shrink-0 gap-1.5"
+                  >
+                    <Wifi className="h-3.5 w-3.5" aria-hidden="true" />
+                    {probing ? "Checking..." : "Test Connection"}
+                  </Button>
+                </div>
+                <p className="font-mono text-[11px] text-muted-foreground">
+                  Status: {connectionStatus.replaceAll("_", " ")}
+                  {lastSyncedAt ? ` · synced ${lastSyncedAt}` : ""}
+                  {connectionError ? ` · ${connectionError}` : ""}
+                </p>
+              </div>
+
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div className="space-y-1.5">
-                  <Label htmlFor="settings-mode" className="text-xs">
-                    Operation Mode
-                  </Label>
-                  <Select
-                    value={draft.mode}
-                    onValueChange={(value: "simulation" | "live") =>
-                      setDraft((prev) => ({ ...prev, mode: value }))
-                    }
-                  >
-                    <SelectTrigger id="settings-mode" className="bg-terminal text-xs">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent className="border-border bg-popover text-popover-foreground">
-                      <SelectItem value="simulation">Simulated Run (Interactive Demo)</SelectItem>
-                      <SelectItem value="live">Live Runner Feed</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-
-                <div className="space-y-1.5">
                   <Label htmlFor="settings-verification" className="text-xs">
-                    SonarQube Verification Path
+                    Default Verification Path
                   </Label>
                   <Select
                     value={draft.verificationPath}
@@ -125,21 +141,43 @@ function SettingsPage() {
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent className="border-border bg-popover text-popover-foreground">
-                      <SelectItem value="cli_mcp">SonarQube CLI / MCP (Free Tier)</SelectItem>
+                      <SelectItem value="cli_mcp">SonarQube CLI / REST API (Free Tier)</SelectItem>
                       <SelectItem value="vortex">Sonar Vortex (Team / Enterprise)</SelectItem>
                     </SelectContent>
                   </Select>
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label htmlFor="settings-poll" className="text-xs">
+                    Poll Interval (ms)
+                  </Label>
+                  <Input
+                    id="settings-poll"
+                    type="number"
+                    min="1000"
+                    max="60000"
+                    step="500"
+                    value={draft.pollIntervalMs}
+                    onChange={(e) =>
+                      setDraft((prev) => ({
+                        ...prev,
+                        pollIntervalMs: Number(e.target.value) || 3000,
+                      }))
+                    }
+                    className="bg-terminal font-mono text-xs"
+                  />
                 </div>
               </div>
 
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div className="space-y-1.5">
                   <Label htmlFor="settings-repo" className="text-xs">
-                    GitHub Target Repository
+                    GitHub Repository Label (optional)
                   </Label>
                   <Input
                     id="settings-repo"
                     value={draft.githubRepo}
+                    placeholder="owner/repository"
                     onChange={(e) => setDraft((prev) => ({ ...prev, githubRepo: e.target.value }))}
                     className="bg-terminal font-mono text-xs"
                   />
@@ -147,11 +185,12 @@ function SettingsPage() {
 
                 <div className="space-y-1.5">
                   <Label htmlFor="settings-sonar-key" className="text-xs">
-                    SonarQube Cloud Project Key
+                    SonarQube Project Key (optional)
                   </Label>
                   <Input
                     id="settings-sonar-key"
                     value={draft.sonarProjectKey}
+                    placeholder="org_project-key"
                     onChange={(e) =>
                       setDraft((prev) => ({ ...prev, sonarProjectKey: e.target.value }))
                     }
@@ -160,54 +199,21 @@ function SettingsPage() {
                 </div>
               </div>
 
-              <div className="space-y-1.5">
-                <Label htmlFor="settings-endpoint" className="text-xs">
-                  External Runner Feed URL
-                </Label>
-                <div className="flex flex-col gap-2 sm:flex-row">
-                  <Input
-                    id="settings-endpoint"
-                    value={draft.runnerEndpoint}
-                    onChange={(e) =>
-                      setDraft((prev) => ({ ...prev, runnerEndpoint: e.target.value }))
-                    }
-                    className="bg-terminal font-mono text-xs"
-                  />
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={probing}
-                    onClick={handleProbe}
-                    className="shrink-0 gap-1.5"
-                  >
-                    <Wifi className="h-3.5 w-3.5" aria-hidden="true" />
-                    {probing ? "Checking..." : "Test Connection"}
-                  </Button>
-                </div>
-                {liveReachable !== null ? (
-                  <p className="font-mono text-[11px] text-muted-foreground">
-                    Status: {liveReachable ? "Connected" : "Unreachable"}
-                    {lastLiveSyncAt ? ` · synced ${lastLiveSyncAt}` : ""}
-                  </p>
-                ) : null}
-              </div>
-
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div className="space-y-1.5">
                   <Label htmlFor="settings-budget" className="text-xs">
-                    Spend Cap (USD)
+                    Expected Spend Cap (USD)
                   </Label>
                   <Input
                     id="settings-budget"
                     type="number"
-                    step="0.5"
+                    step="1"
                     min="1"
                     value={draft.budgetCapUsd}
                     onChange={(e) =>
                       setDraft((prev) => ({
                         ...prev,
-                        budgetCapUsd: Number(e.target.value) || 0,
+                        budgetCapUsd: Number(e.target.value) || 20,
                       }))
                     }
                     className="bg-terminal font-mono text-xs"
@@ -216,13 +222,13 @@ function SettingsPage() {
 
                 <div className="space-y-1.5">
                   <Label htmlFor="settings-retries" className="text-xs">
-                    Max Retries per Issue (1–3)
+                    Max Retries per Issue (1–5)
                   </Label>
                   <Input
                     id="settings-retries"
                     type="number"
                     min="1"
-                    max="3"
+                    max="5"
                     value={draft.maxRetries}
                     onChange={(e) =>
                       setDraft((prev) => ({
@@ -247,8 +253,9 @@ function SettingsPage() {
                   type="button"
                   variant="outline"
                   onClick={() => {
-                    setDraft(DEFAULT_CLOUD_CONFIG);
-                    saveConfig(DEFAULT_CLOUD_CONFIG);
+                    setDraft(DEFAULT_RUNNER_CONFIG);
+                    saveConfig(DEFAULT_RUNNER_CONFIG);
+                    toast.success("Restored default runner settings.");
                   }}
                 >
                   Restore Defaults
@@ -263,23 +270,25 @@ function SettingsPage() {
             <CardHeader className="border-b border-border pb-4">
               <CardTitle className="flex items-center gap-2 text-sm font-semibold text-foreground">
                 <Terminal className="h-4 w-4 text-primary" aria-hidden="true" />
-                External Worker Connection
+                Start External Worker Host
               </CardTitle>
             </CardHeader>
             <CardContent className="space-y-3 pt-4 text-xs">
               <p className="leading-relaxed text-muted-foreground">
-                The Omega and Tirion CLI worker runs externally on your runner host and keeps API
-                credentials off the client.
+                Credentials stay strictly on your worker host in{" "}
+                <span className="font-mono text-foreground">tech-debt-night-crew/.env</span> (never
+                committed or sent to the browser).
               </p>
               <pre className="overflow-x-auto rounded-md border border-border bg-terminal p-3 font-mono text-[11px] leading-relaxed text-foreground">
                 {[
-                  "# Configure credentials on your worker host",
-                  "GITHUB_TOKEN=branch_scoped_token",
-                  "SONAR_TOKEN=sonarqube_cloud_token",
-                  "LLM_API_KEY=provider_key_with_cap",
+                  "cd tech-debt-night-crew",
+                  "cp .env.example .env",
                   "",
-                  "# Start headless overnight worker",
-                  "omega run night-shift.ts",
+                  "# Terminal 1: read-only dashboard feed",
+                  "npm run status-server",
+                  "",
+                  "# Terminal 2: Omega + Tirion worker",
+                  "npm run long-run",
                 ].join("\n")}
               </pre>
             </CardContent>
@@ -289,15 +298,15 @@ function SettingsPage() {
             <CardHeader className="border-b border-border pb-4">
               <CardTitle className="flex items-center gap-2 text-sm font-semibold text-foreground">
                 <Shield className="h-4 w-4 text-signal-pass" aria-hidden="true" />
-                Active Safety Policy
+                Enforced Safety Guarantees
               </CardTitle>
             </CardHeader>
             <CardContent className="space-y-2.5 pt-4 text-xs">
               {[
                 "Pull requests never auto-merge into main.",
-                "Authentication, payment, and infra files are automatically excluded.",
+                "Authentication, payment, billing, infra, migration, and secret paths are blocked.",
                 `Bounded retry cap (max ${config.maxRetries}) escalates unresolved issues cleanly.`,
-                "Credentials remain exclusively on the external worker host.",
+                "Secrets are scrubbed from logs and never exposed to the browser.",
               ].map((rule) => (
                 <div
                   key={rule}
@@ -312,7 +321,7 @@ function SettingsPage() {
               ))}
               <div className="flex items-center gap-1.5 pt-1 font-mono text-[11px] text-muted-foreground">
                 <Lock className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-                Branch-isolated writes require a passing Quality Gate.
+                Branch-isolated writes require passing tests and Quality Gate.
               </div>
             </CardContent>
           </Card>

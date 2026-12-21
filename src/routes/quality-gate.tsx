@@ -70,30 +70,31 @@ function QualityGatePage() {
     },
   ];
 
+  const hasScan = m.qualityGateBefore !== "UNKNOWN" || m.qualityGateAfter !== "UNKNOWN";
   const gateConditions = [
     {
       label: "New Bugs on Fix Branches",
       threshold: "= 0",
-      actual: m.qualityGateAfter === "OK" ? "0" : `${Math.max(1, m.bugsAfter - 1)}`,
-      ok: m.qualityGateAfter === "OK",
+      actual: hasScan ? (m.qualityGateAfter === "OK" ? "0" : `${Math.max(1, m.bugsAfter)}`) : "—",
+      ok: hasScan && m.qualityGateAfter === "OK",
     },
     {
       label: "Test Coverage on New Code",
       threshold: ">= 80.0%",
-      actual: `${m.coveragePercentAfter.toFixed(1)}%`,
-      ok: m.coveragePercentAfter >= 80,
+      actual: hasScan ? `${m.coveragePercentAfter.toFixed(1)}%` : "—",
+      ok: hasScan && m.coveragePercentAfter >= 80,
     },
     {
       label: "Duplicated Lines Density",
       threshold: "<= 3.0%",
-      actual: `${m.duplicatedLinesDensityAfter.toFixed(1)}%`,
-      ok: m.duplicatedLinesDensityAfter <= 3.0,
+      actual: hasScan ? `${m.duplicatedLinesDensityAfter.toFixed(1)}%` : "—",
+      ok: hasScan && m.duplicatedLinesDensityAfter <= 3.0,
     },
     {
       label: "Maintainability Rating",
       threshold: "A",
-      actual: m.qualityGateAfter === "OK" ? "A" : "B",
-      ok: m.qualityGateAfter === "OK",
+      actual: hasScan ? (m.qualityGateAfter === "OK" ? "A" : "B") : "—",
+      ok: hasScan && m.qualityGateAfter === "OK",
     },
   ];
 
@@ -135,7 +136,10 @@ function QualityGatePage() {
       </div>
 
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
-        <SonarMetricsCard metrics={m} sonarProjectKey={config.sonarProjectKey} />
+        <SonarMetricsCard
+          metrics={m}
+          sonarProjectKey={runState.sonarProjectKey || config.sonarProjectKey}
+        />
 
         <Card className="border-border bg-card shadow-none">
           <CardHeader className="border-b border-border pb-4">
